@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.gstatic.com https://cdnjs.cloudflare.com https://docs.google.com https://*.googleusercontent.com; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com;">
-<title>GPF Live Trade v30</title>
+<title>GPF Live Trade v31</title>
 <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
@@ -127,6 +127,7 @@ body::before {
 .tab-btn.active.signal-tab  { color: var(--acc);  border: 1px solid rgba(0,200,240,.25); }
 .tab-btn.active.port-tab    { color: var(--gold); border: 1px solid rgba(255,193,32,.25); }
 .tab-btn.active.nav-tab     { color: var(--purple); border: 1px solid rgba(139,92,246,.25); }
+.tab-btn.active.sim-tab     { color: var(--teal); border: 1px solid rgba(45,212,191,.25); }
 
 /* NAV Analysis tab */
 .nav-section { margin-bottom: 18px; }
@@ -948,14 +949,15 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
     <div class="logo-box">
       <div class="logo-icon">กบข</div>
       <div>
-        <div class="logo-text">GPF Live Trade <span style="color:var(--gold);font-family:var(--mono);font-size:13px">v30</span></div>
-        <div class="logo-sub">Hierarchical Regime · FRED via Google Sheet · v7.30</div>
+        <div class="logo-text">GPF Live Trade <span style="color:var(--gold);font-family:var(--mono);font-size:13px">v31</span></div>
+        <div class="logo-sub">Hierarchical Regime · FRED via Google Sheet · v7.31</div>
       </div>
     </div>
     <div class="tab-nav">
       <button class="tab-btn signal-tab active" onclick="switchTab('signal',this)">📡 Signal</button>
       <button class="tab-btn port-tab"          onclick="switchTab('portfolio',this)">💼 Portfolio</button>
       <button class="tab-btn nav-tab"           onclick="switchTab('nav',this)">📊 NAV Analysis</button>
+      <button class="tab-btn sim-tab"           onclick="switchTab('sim',this)">🧪 Simulation</button>
     </div>
     <div class="hdr-right">
       <button class="changelog-btn" onclick="openChangelog()" title="Changelog">📋</button>
@@ -1233,7 +1235,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
 
 <div id="run-time"></div>
 <div class="sig-footer">
-  v7.30 · FRED Hierarchical Regime + 6M Preset Momentum (Jegadeesh 1993)<br>
+  v7.31 · FRED Hierarchical Regime + 6M Preset Momentum (Jegadeesh 1993)<br>
   DGS10(bond) → HY OAS(credit) → DXY+WALCL+DFII10(confirm) · Vol targeting (round 5%) · V28 presets<br>
   <span class="calib-badge">⚙ RISK_OFF=5% · MILD_OFF=8% · NEUTRAL=10% · MILD_ON=12% · RISK_ON=15% · G≤25%</span>
 </div>
@@ -1257,6 +1259,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
     </div>
   </div>
   <div id="port-dash">
+    <div id="nav-stale-warn" style="display:none"></div>
     <div id="tx-data-warn" style="display:none"></div>
     <div class="sec">📊 ภาพรวม Portfolio</div>
     <div class="pcards pcards6" id="cards-row1"></div>
@@ -1480,6 +1483,21 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
 </div>
 </div>
 
+<div class="tab-panel" id="tab-sim">
+<div class="port-wrap">
+  <div class="nav-section">
+    <div class="nav-sec-head">🧪 Forward Test — ทำตามแอปจริงไปข้างหน้า (ไม่ใช่ backtest)</div>
+    <div class="ccrd">
+      <div class="ctitle">ผลสะสมตั้งแต่วันเริ่ม <button class="navpbtn" style="margin-left:auto" onclick="renderSimTab(true)">⟳ โหลด log ใหม่</button></div>
+      <div id="fwd-body"><div style="color:var(--t3);font-size:12px">กำลังโหลด forward/log.json…</div></div>
+      <div class="chart-box" style="height:260px;margin-top:12px"><canvas id="fwd-chart"></canvas></div>
+    </div>
+  </div>
+  <div class="nav-section" id="sim-crisis-sec" style="margin-top:18px"></div>
+  <div class="nav-section" id="sim-mc-sec" style="margin-top:18px"></div>
+  <div class="port-footer">Simulation · forward test จาก GitHub Actions · วิกฤต/Monte Carlo คำนวณในเบราว์เซอร์จาก NAV จริง</div>
+</div>
+</div>
 </div><!-- /page-wrap -->
 
 <!-- Changelog overlay -->
@@ -1493,6 +1511,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
       <button class="cl-tab active" onclick="switchClTab(this,'cl-signal')">📡 Signal</button>
       <button class="cl-tab" onclick="switchClTab(this,'cl-port')">💼 Portfolio</button>
       <button class="cl-tab" onclick="switchClTab(this,'cl-nav')">📊 NAV Analysis</button>
+      <button class="cl-tab" onclick="switchClTab(this,'cl-sim')">🧪 Simulation</button>
     </div>
     <div class="cl-body" id="cl-body"></div>
   </div>
@@ -1518,7 +1537,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
 // ================================================================
 //  CONSTANTS — v6.28 (Online Learning + Bayesian + MDP Quota + Crash Shield)
 // ================================================================
-const ALGO_VERSION  = 'v7.30';
+const ALGO_VERSION  = 'v7.31';
 const G_CAP         = 0.25;
 const QUOTA_PER_YR  = 12;
 const T_DELAY       = 2;
@@ -3582,7 +3601,7 @@ async function loadAll(forceRefresh){
         else setBadgeCfg('fred','err','โหลดไม่ได้ (0 series) — regime = NEUTRAL');
       }catch(e){setBadgeCfg('fred','err','โหลดไม่ได้: '+e.message.substring(0,30));}
     }
-    if(NAV_PORT.length>0){renderPortAll();if(el('tab-nav').classList.contains('active'))renderNavTab();}else{showPortErr('ไม่พบข้อมูล NAV ใน Database sheet');}
+    if(NAV_PORT.length>0){renderPortAll();if(el('tab-nav').classList.contains('active'))renderNavTab();if(el('tab-sim')&&el('tab-sim').classList.contains('active'))renderSimTab();}else{showPortErr('ไม่พบข้อมูล NAV ใน Database sheet');}
     const elapsed=((performance.now()-t0)/1000).toFixed(1);
     el('last-update-hdr').textContent='อัพเดต '+new Date().toLocaleTimeString('th-TH');
     const cs=el('cache-status');
@@ -5172,10 +5191,30 @@ function renderTxDataWarn(txList){
   box.style.display='';
 }
 
+// ================================================================
+//  NAV STALE GUARD (V31) — เตือนเมื่อ NAV ล่าสุดเก่ากว่า 3 วันทำการ
+//  กบข ประกาศ NAV ช้า T-2 อยู่แล้ว → เกิน 3 วันทำการ (นับจากวันนี้ ข้ามเสาร์-อาทิตย์)
+//  แปลว่าชีต ALLDatabase / ตัวดึง NAV อัตโนมัติน่าจะหยุดอัปเดต → ตัวเลขทั้งแอปค้างเงียบๆ
+//  ไม่นับวันหยุดนักขัตฤกษ์ (อาจเตือนเกินจริงช่วงหยุดยาว — ยอมรับได้)
+// ================================================================
+const NAV_STALE_BDAYS=3;
+function renderNavStaleWarn(nav){
+  const box=el('nav-stale-warn');if(!box)return;
+  const ln=nav&&nav.length?nav[nav.length-1]:null;
+  const age=ln?bdays(ln.date,new Date()):0;
+  if(!ln||age<=NAV_STALE_BDAYS){box.style.display='none';box.innerHTML='';return;}
+  box.innerHTML='<div style="padding:12px 14px;border-radius:8px;background:rgba(255,171,0,.08);border:1px solid rgba(255,171,0,.35);margin-bottom:12px;font-size:12px;line-height:1.6">'
+    +'<div style="font-weight:700;color:var(--amber);margin-bottom:4px">⚠️ NAV ล่าสุดเก่า '+age+' วันทำการ (ณ '+fDt(ln.date)+')</div>'
+    +'<div style="color:var(--t2)">ปกติ NAV ช้าไม่เกิน '+NAV_STALE_BDAYS+' วันทำการ — ชีต NAV อาจหยุดอัปเดต · มูลค่า/กำไร/สัญญาณจะเป็นของวันที่ข้างบน · ตรวจชีตแล้วกด <b>🔄 Force Refresh</b></div>'
+    +'</div>';
+  box.style.display='';
+}
+
 function renderPortAll(){
   const hold=calcHold(TX_PORT);
   const analytics=calcAnalytics(hold,NAV_PORT,TX_PORT);
   renderTxDataWarn(TX_PORT);
+  renderNavStaleWarn(NAV_PORT);
   renderPortCards(hold,analytics);renderHold(hold,NAV_PORT);renderPerfAttrib(hold,NAV_PORT,TX_PORT);renderPerfAttribMonth(TX_PORT,NAV_PORT);renderPortHeatmap(TX_PORT,NAV_PORT);renderRebalROI(TX_PORT,NAV_PORT);renderNavTbl(NAV_PORT,hold);
   renderDaily(NAV_PORT,TX_PORT);renderTxTbl(TX_PORT);renderMon(TX_PORT);
   showPortDash();
@@ -6908,6 +6947,443 @@ function renderYearlySummary(nav,tx){
   box.innerHTML=html;
 }
 
+// ================================================================
+//  🧪 SIMULATION TAB (V31)
+//  Phase 1 — Forward test: อ่าน forward/log.json (GitHub Actions เติมทุกวันทำการ
+//  ด้วยโค้ดสัญญาณของแอปที่แช่แข็งไว้) แล้วเทียบกับ "พอร์ตจริง" ที่แอปคำนวณเองจากชีต TX
+//  (พอร์ตจริงไม่อยู่ใน log เพราะ repo เป็น public)
+// ================================================================
+const FWD_LOG_URL='forward/log.json';
+const FWD_MIN_DAYS=60;   // น้อยกว่านี้ = ยังสรุปอะไรไม่ได้ (บอกผู้ใช้ตรงๆ)
+const FWD_COLORS={v31_app:'#00c8f0',v31_hyst_th50:'#8b5cf6',bh_a75:'#2dd4bf',bh_a65:'#e2e8f0',bh_f75g25:'#ff3d5a',_port:'#ffc120'};
+let FWD_LOG=null, FWD_ERR=null, fwdChart=null;
+const _isoToLocal=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d);};
+// สถิติจาก series ของ index (เริ่ม 1) → ผลตอบแทนรวม %, MaxDD %
+function _idxStats(vals){
+  let pk=-Infinity,dd=0;
+  for(const v of vals){if(v==null)continue;if(v>pk)pk=v;const x=(v/pk-1)*100;if(x<dd)dd=x;}
+  const f=vals.find(v=>v!=null),l=[...vals].reverse().find(v=>v!=null);
+  return{ret:(f&&l)?(l/f-1)*100:null,dd};
+}
+async function loadForwardLog(force){
+  if(FWD_LOG&&!force)return FWD_LOG;
+  try{
+    const r=await fetch(FWD_LOG_URL+'?t='+Date.now(),{cache:'no-store'});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    FWD_LOG=await r.json();FWD_ERR=null;
+  }catch(e){FWD_LOG=null;FWD_ERR=e.message||String(e);}
+  return FWD_LOG;
+}
+// พอร์ตจริงของผู้ใช้ (TWR — หักเงินนำส่ง) บนวันเดียวกับ log · null ถ้ายังไม่โหลด TX
+function _fwdRealPort(days){
+  if(!NAV_PORT||!NAV_PORT.length||!TX_PORT||!TX_PORT.length)return null;
+  const twr=portTwrIndex(NAV_PORT,TX_PORT);
+  const base=twr.at(_isoToLocal(days[0][0]));
+  if(!(base>0))return null;
+  const lastNav=NAV_PORT[NAV_PORT.length-1].date;
+  return days.map(([d])=>{const dt=_isoToLocal(d);if(dt>lastNav)return null;const v=twr.at(dt);return v>0?v/base:null;});
+}
+function renderForward(){
+  const box=el('fwd-body');if(!box)return;
+  const L=FWD_LOG;
+  if(!L){
+    box.innerHTML='<div style="color:var(--t3);font-size:12px;line-height:1.7">ยังไม่มีผล forward test ('+esc(FWD_ERR||'ยังไม่ได้โหลด')+')<br>'
+      +'ไฟล์ <code>'+FWD_LOG_URL+'</code> ถูกสร้าง/เติมโดย GitHub Actions ใน repo เดียวกับแอป · เปิดจากเครื่อง (localhost) ต้องมีไฟล์ในโฟลเดอร์เดียวกัน</div>';
+    if(fwdChart){try{fwdChart.destroy();}catch(_){}fwdChart=null;}
+    return;
+  }
+  const ids=Object.keys(L.lines||{});
+  const first=ids.length?L.lines[ids[0]].days:[];
+  const nDays=first.length;
+  const today=new Date();
+  const navAge=L.navLast?bdays(_isoToLocal(L.navLast),today):null;
+  let h='<div style="display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--t2);margin-bottom:10px">'
+    +'<div>เริ่ม <b style="color:var(--text)">'+fDt(_isoToLocal(L.start))+'</b></div>'
+    +'<div>NAV ล่าสุดใน log <b style="color:var(--text)">'+(L.navLast?fDt(_isoToLocal(L.navLast)):'-')+'</b></div>'
+    +'<div>ความยาวข้อมูล <b style="color:'+(nDays<FWD_MIN_DAYS?'var(--amber)':'var(--text)')+'">'+nDays+' วันทำการ</b></div>'
+    +'<div>รันล่าสุด '+(L.updatedAt?new Date(L.updatedAt).toLocaleString('th-TH'):'-')+'</div></div>';
+  if(nDays<FWD_MIN_DAYS)h+='<div style="padding:8px 12px;border-radius:8px;background:rgba(255,171,0,.08);border:1px solid rgba(255,171,0,.3);font-size:12px;color:var(--t2);margin-bottom:10px">⏳ เพิ่งเก็บได้ '+nDays+' วันทำการ — <b>ยังสรุปไม่ได้ว่าแผนไหนดีกว่า</b> (ต้องอย่างน้อย ~'+FWD_MIN_DAYS+' วัน และควรดูเป็นปี) · ตอนนี้ใช้ดูว่า "ถ้าทำตามแอปเป๊ะ จะสลับเมื่อไหร่ ไปแผนอะไร"</div>';
+  if(navAge!=null&&navAge>NAV_STALE_BDAYS+1)h+='<div style="padding:8px 12px;border-radius:8px;background:rgba(255,61,90,.08);border:1px solid rgba(255,61,90,.3);font-size:12px;color:var(--t2);margin-bottom:10px">⚠️ log ไม่อัปเดตมา '+navAge+' วันทำการ — GitHub Actions อาจล้ม (ดูแท็บ Actions ของ repo) หรือชีต NAV หยุด</div>';
+  const runErr=(L.runs&&L.runs.length)?L.runs[L.runs.length-1].errors:[];
+  if(runErr&&runErr.length)h+='<div style="font-size:11px;color:var(--red);margin-bottom:8px">รอบล่าสุดมี error: '+runErr.map(esc).join(' · ')+'</div>';
+  // ตาราง
+  const real=_fwdRealPort(first);
+  const rows=ids.map(id=>{const r=L.lines[id];return{id,r,st:_idxStats(r.days.map(x=>x[1]))};});
+  h+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;font-family:var(--mono);min-width:640px">'
+    +'<thead><tr style="color:var(--t2);border-bottom:1px solid var(--b2)"><th style="text-align:left;padding:6px">สาย</th><th style="text-align:right;padding:6px">ผลตอบแทน</th><th style="text-align:right;padding:6px">MaxDD</th><th style="text-align:center;padding:6px">สลับ</th><th style="text-align:left;padding:6px">ถืออยู่</th><th style="text-align:left;padding:6px">สัญญาณล่าสุด</th></tr></thead><tbody>';
+  for(const{id,r,st}of rows){
+    const sig=r.signals&&r.signals.length?r.signals[r.signals.length-1]:null;
+    const nSw=(r.switches||[]).filter(s=>!s.start).length;
+    const hold=r.state&&r.state.w?(Object.keys(r.state.w).length===1?(((FM[Object.keys(r.state.w)[0]]||{}).s)||Object.keys(r.state.w)[0]):_allocLabel(r.state.w)):'-';
+    const pend=r.state&&r.state.pending?' <span style="color:var(--amber)">→ '+esc(_allocLabel(r.state.pending.target))+' (รอ T+2)</span>':'';
+    h+='<tr style="border-bottom:1px solid var(--b1)">'
+      +'<td style="padding:6px"><span style="color:'+(FWD_COLORS[id]||'var(--text)')+'">●</span> '+esc(r.label)+(r.frozen?' <span style="color:var(--t3);font-size:10px" title="sha256 ของโค้ดที่แช่แข็ง">'+esc(r.frozen.sha256.slice(0,8))+'</span>':'')+'</td>'
+      +'<td style="padding:6px;text-align:right;color:'+((st.ret||0)>=0?'var(--green)':'var(--red)')+'">'+(st.ret!=null?fmtS(st.ret)+'%':'-')+'</td>'
+      +'<td style="padding:6px;text-align:right">'+fmt(st.dd,2)+'%</td>'
+      +'<td style="padding:6px;text-align:center">'+(r.kind==='bh'?'-':nSw)+'</td>'
+      +'<td style="padding:6px">'+esc(hold)+pend+'</td>'
+      +'<td style="padding:6px;color:var(--t2)">'+(sig?esc(sig.d+' '+sig.regime+' · '+sig.action+(sig.target?' → '+sig.target:'')):'-')+'</td></tr>';
+  }
+  if(real){
+    const st=_idxStats(real);
+    h+='<tr style="border-top:2px solid var(--b2)"><td style="padding:6px"><span style="color:'+FWD_COLORS._port+'">●</span> พอร์ตจริงของคุณ (TWR จากชีต TX)</td>'
+      +'<td style="padding:6px;text-align:right;color:'+((st.ret||0)>=0?'var(--green)':'var(--red)')+'">'+(st.ret!=null?fmtS(st.ret)+'%':'-')+'</td>'
+      +'<td style="padding:6px;text-align:right">'+fmt(st.dd,2)+'%</td><td colspan="3" style="padding:6px;color:var(--t3)">คำนวณในเครื่องคุณ ไม่ได้อยู่ใน log</td></tr>';
+  }
+  h+='</tbody></table></div>';
+  // รายการสลับ
+  const sw=[];for(const{id,r}of rows)for(const s of (r.switches||[]))if(!s.start)sw.push({id,label:r.label,...s});
+  sw.sort((a,b)=>a.exec<b.exec?1:-1);
+  h+='<div style="font-size:11px;color:var(--t2);margin-top:10px"><b>การสลับ ('+sw.length+')</b>'
+    +(sw.length?': '+sw.slice(0,12).map(s=>esc(s.exec+' '+s.label+' → '+s.to)).join(' · '):' — ยังไม่มี')+'</div>'
+    +'<div style="font-size:10px;color:var(--t3);margin-top:8px;line-height:1.6">* ทุกสายเริ่มที่ 1.0 วันเดียวกัน (ไม่มีเงินนำส่ง) · สายสัญญาณ: เห็น NAV วัน i → สลับที่ NAV วัน i+2 · quota 12/ปี · ใช้โค้ดของแอปที่แช่แข็ง (sha256 ข้างชื่อ) · แก้กลยุทธ์ = เพิ่มสายใหม่ ไม่ทับของเดิม · พอร์ตจริง = TWR ของคุณช่วงเดียวกัน (มีเงินนำส่ง/การเลือกแผนเอง)</div>';
+  box.innerHTML=h;
+  // กราฟ
+  const cv=el('fwd-chart');if(!cv||typeof Chart==='undefined')return;
+  if(fwdChart){try{fwdChart.destroy();}catch(_){}fwdChart=null;}
+  const labels=first.map(x=>x[0]);
+  const ds=rows.map(({id,r})=>({label:r.label,data:r.days.map(x=>+((x[1]-1)*100).toFixed(3)),borderColor:FWD_COLORS[id]||'#888',backgroundColor:'transparent',borderWidth:id.startsWith('bh')?1.2:2,borderDash:id.startsWith('bh')?[4,3]:[],pointRadius:labels.length<30?2:0,tension:0}));
+  if(real)ds.push({label:'พอร์ตจริง',data:real.map(v=>v!=null?+((v-1)*100).toFixed(3):null),borderColor:FWD_COLORS._port,backgroundColor:'transparent',borderWidth:2.2,pointRadius:labels.length<30?2:0,tension:0,spanGaps:true});
+  fwdChart=new Chart(cv.getContext('2d'),{type:'line',data:{labels,datasets:ds},options:{responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:'index',intersect:false},
+    plugins:{legend:{labels:{color:'#9fb3c8',boxWidth:10,font:{size:10}}},tooltip:{callbacks:{label:c=>c.dataset.label+': '+(c.parsed.y>=0?'+':'')+c.parsed.y.toFixed(2)+'%'}}},
+    scales:{x:{ticks:{color:'#6b7f95',maxTicksLimit:8,font:{size:10}},grid:{color:'rgba(255,255,255,.04)'}},y:{ticks:{color:'#6b7f95',font:{size:10},callback:v=>v.toFixed(1)+'%'},grid:{color:'rgba(255,255,255,.06)'}}}}});
+}
+async function renderSimTab(force){
+  await loadForwardLog(force);
+  renderForward();
+  if(typeof renderCrisis==='function')renderCrisis();
+  if(typeof renderMC==='function')renderMC();
+}
+
+// ================================================================
+//  Phase 2 — วิกฤต: ตรวจจับ drawdown episode อัตโนมัติจาก NAV ทุกกอง
+//  เกณฑ์ปรับตามความผันผวนของกองเอง: thr = clamp(CRISIS_K × vol รายปี, 2%, 20%)
+//  (หุ้นไทย vol ~16% → ต้องลง ≥16% · ตราสารหนี้ vol ~1% → 2% ก็นับ) แล้วรวมช่วงที่ทับกันเป็น "เหตุการณ์"
+//  ทุกตัวเลขคิดจาก NAV จริง · กองไหนไม่มีข้อมูลช่วงนั้น = บอกตรงๆ ไม่เดา/ไม่ใช้ตัวแทน
+// ================================================================
+const CRISIS_K=1.0, CRISIS_MIN=0.02, CRISIS_MAX=0.20, CRISIS_GAP=126;
+const CRISIS_FUNDS=['Base_Plan','A35','B','Money_Market','A20','A65','TH','PR','F','Global_Bond','G','A75','Shariah','Vayupak'];
+// แผนที่โชว์ในตาราง (ชื่อ → สัดส่วน) · "พอร์ตปัจจุบัน" เติมตอนรันจาก holdings จริง
+const CRISIS_PLANS=[['A65',{A65:1}],['A75',{A75:1}],['F75:G25',{F:.75,G:.25}],['TH',{TH:1}],['F',{F:1}],['G',{G:1}],['PR',{PR:1}],['B',{B:1}],['MM',{Money_Market:1}],['Base_Plan',{Base_Plan:1}]];
+
+// series ของกองเดียว → [{i,v}] เฉพาะวันที่มีค่า
+function _fundSeries(nav,f){const out=[];for(let i=0;i<nav.length;i++){const v=nav[i].funds[f];if(v>0)out.push({i,v});}return out;}
+function _annVol(vals){if(vals.length<30)return null;let s=0,q=0,n=0;for(let k=1;k<vals.length;k++){const r=Math.log(vals[k]/vals[k-1]);s+=r;q+=r*r;n++;}const m=s/n;return Math.sqrt(Math.max(0,q/n-m*m)*252);}
+// episode ของ series เดียว: peak → trough → recovery (กลับถึง peak) · ongoing ถ้ายังไม่ฟื้น
+function detectEpisodes(pts,thr){
+  const eps=[];let pk=0,pkAt=-1,cur=null;
+  for(let k=0;k<pts.length;k++){
+    const v=pts[k].v;
+    if(cur){
+      if(v<cur.troughV){cur.troughV=v;cur.trough=pts[k].i;}
+      if(v>=cur.peakV){cur.recover=pts[k].i;eps.push(cur);cur=null;pk=v;pkAt=k;}
+      continue;
+    }
+    if(v>=pk){pk=v;pkAt=k;continue;}
+    if(v/pk-1<=-thr)cur={peak:pts[pkAt].i,peakV:pk,trough:pts[k].i,troughV:v,recover:null};
+  }
+  if(cur)eps.push(cur);
+  return eps.map(e=>({...e,dd:(e.troughV/e.peakV-1)}));
+}
+// รวม episode ทุกกองเป็นเหตุการณ์ (ช่วง peak→recover ทับกัน = เหตุการณ์เดียว)
+function detectCrises(nav,opts){
+  const o=Object.assign({k:CRISIS_K,min:CRISIS_MIN,max:CRISIS_MAX,funds:CRISIS_FUNDS},opts||{});
+  const all=[];const thr={};
+  for(const f of o.funds){
+    const pts=_fundSeries(nav,f);if(pts.length<60)continue;
+    const vol=_annVol(pts.map(p=>p.v));if(vol==null)continue;
+    const t=Math.min(o.max,Math.max(o.min,o.k*vol));thr[f]={thr:t,vol,start:pts[0].i};
+    for(const e of detectEpisodes(pts,t))all.push({...e,fund:f,thr:t,score:e.dd/t});
+  }
+  // จัดกลุ่มตาม "จุดต่ำสุด" ที่อยู่ใกล้กัน (≤ CRISIS_GAP วันทำการ) = เหตุการณ์เดียว
+  // (เดิมลองรวมตามช่วงที่ทับกัน → กองที่ลงยาวหลายปี เช่น PR 2020→2024 กลืนทุกเหตุการณ์เป็นก้อนเดียว)
+  all.sort((a,b)=>a.trough-b.trough);
+  const ev=[];
+  for(const e of all){
+    const g=ev.length?ev[ev.length-1]:null;
+    if(g&&e.trough-g.firstTrough<=CRISIS_GAP)g.members.push(e);
+    else ev.push({firstTrough:e.trough,members:[e]});
+  }
+  for(const g of ev){
+    const worst=g.members.reduce((a,b)=>b.score<a.score?b:a);   // ลึกสุดเทียบกับเกณฑ์ของกองนั้น
+    g.lead=worst.fund;g.trough=worst.trough;g.start=worst.peak;
+    g.end=Math.max(...g.members.map(m=>m.trough));
+    g.funds=[...new Set(g.members.map(m=>m.fund))];
+    g.ongoing=worst.recover==null;
+  }
+  ev.sort((a,b)=>a.trough-b.trough);
+  return{events:ev,thr};
+}
+// ผลของแผนหนึ่งในช่วงเหตุการณ์ (ถือแบบไม่ rebalance จาก start): DD สูงสุด, ผล start→trough, วันฟื้น
+function planInEvent(nav,alloc,ev){
+  const fs=Object.keys(alloc).filter(f=>alloc[f]>0);
+  const s=nav[ev.start];if(!fs.every(f=>s.funds[f]>0))return null;   // ไม่มีข้อมูล ณ จุดเริ่ม
+  const u={};for(const f of fs)u[f]=alloc[f]/s.funds[f];
+  const val=i=>{let v=0;for(const f of fs){const x=nav[i].funds[f];if(!(x>0))return null;v+=u[f]*x;}return v;};
+  let pk=1,dd=0,ddAt=ev.start,ddPk=1,atTrough=null,rec=null;
+  for(let i=ev.start;i<=ev.end;i++){
+    const v=val(i);if(v==null)continue;
+    if(i===ev.trough)atTrough=v-1;
+    if(v>pk)pk=v;
+    const d=v/pk-1;if(d<dd){dd=d;ddAt=i;ddPk=pk;}
+  }
+  // วันฟื้น = วันแรกหลังจุดต่ำสุดที่กลับถึง peak ก่อนร่วง (มองเลยช่วงเหตุการณ์ได้)
+  if(dd<0)for(let i=ddAt+1;i<nav.length;i++){const v=val(i);if(v!=null&&v>=ddPk){rec=i;break;}}
+  return{dd:dd*100,ddAt,toTrough:atTrough!=null?atTrough*100:null,recover:rec,recDays:rec!=null?rec-ddAt:null};
+}
+// เล่นซ้ำเหตุการณ์กับพอร์ตวันนี้: มูลค่า V0 + เงินนำส่ง m บาท ทุก ~21 วันทำการ เข้าแผนเดียวกัน
+// คืน: ขาดทุนสูงสุดเป็นบาท (เทียบเงินที่ใส่ไป), กี่เดือนกว่ามูลค่าจะ ≥ เงินที่ใส่ไป, ข้อมูลหมดก่อนฟื้นไหม
+function crisisReplay(nav,alloc,ev,V0,monthly){
+  const fs=Object.keys(alloc).filter(f=>alloc[f]>0);
+  const s=nav[ev.start];if(!fs.every(f=>s.funds[f]>0))return null;
+  const u={};for(const f of fs)u[f]=V0*alloc[f]/s.funds[f];
+  let paid=V0,worst=0,worstAt=ev.start,paidAtWorst=V0,rec=null,k=0,lastI=ev.start;
+  for(let i=ev.start+1;i<nav.length;i++){
+    const row=nav[i].funds;if(!fs.every(f=>row[f]>0))continue;
+    k++;
+    if(monthly>0&&k%21===0){for(const f of fs)u[f]+=monthly*alloc[f]/row[f];paid+=monthly;}
+    let v=0;for(const f of fs)v+=u[f]*row[f];
+    const gap=v-paid;lastI=i;
+    if(gap<worst){worst=gap;worstAt=i;paidAtWorst=paid;rec=null;}
+    if(worst<0&&rec==null&&i>worstAt&&gap>=0){rec=i;if(i>ev.end)break;}
+  }
+  const months=d=>d/21;
+  return{worst,worstPct:worst/paidAtWorst*100,worstAt,months:rec!=null?months(rec-ev.start):null,monthsToBottom:months(worstAt-ev.start),
+    dataEnd:rec==null,coveredMonths:months(lastI-ev.start)};
+}
+function _evName(nav,ev){const d=nav[ev.trough].date;return d.toLocaleDateString('th-TH-u-ca-gregory',{month:'short',year:'numeric'});}
+function _curMix(){
+  if(!NAV_PORT||!NAV_PORT.length||!TX_PORT||!TX_PORT.length)return null;
+  const h=calcHold(TX_PORT),ln=NAV_PORT[NAV_PORT.length-1];let t=0;const w={};
+  for(const[f,u]of Object.entries(h)){const v=ln.funds[f];if(v>0&&u>0){w[f]=u*v;t+=u*v;}}
+  if(!(t>0))return null;for(const f in w)w[f]/=t;
+  const dep=calcDeposits(TX_PORT).rows;const lastN=dep.slice(-3);
+  const monthly=lastN.length?lastN.reduce((s,r)=>s+r.amount,0)/lastN.length:0;
+  return{w,V0:t,monthly};
+}
+function renderCrisis(){
+  const sec=el('sim-crisis-sec');if(!sec)return;
+  if(!NAV_PORT||NAV_PORT.length<300){sec.innerHTML='<div class="nav-sec-head">🌪️ วิกฤตในอดีต</div><div class="ccrd" style="color:var(--t3);font-size:12px">โหลดข้อมูล NAV ก่อน</div>';return;}
+  const nav=NAV_PORT;const{events,thr}=detectCrises(nav);
+  const cur=_curMix();
+  const plans=(cur?[['พอร์ตปัจจุบัน ('+_allocLabel(cur.w)+')',cur.w]]:[]).concat(CRISIS_PLANS);
+  const evs=events.slice().reverse();
+  const cell=(r)=>{if(!r)return '<td style="padding:5px;text-align:center;color:var(--t3)" title="ไม่มีข้อมูลกองนี้ ณ จุดเริ่มเหตุการณ์">ไม่มีข้อมูล</td>';
+    const c=r.dd>-3?'var(--green)':r.dd>-10?'var(--amber)':'var(--red)';
+    const rec=r.recover!=null?'ฟื้น '+Math.round(r.recDays/21*10)/10+' ด.':'ยังไม่ฟื้น';
+    return '<td style="padding:5px;text-align:right;color:'+c+'" title="ผล ณ จุดต่ำสุดของเหตุการณ์: '+(r.toTrough!=null?fmtS(r.toTrough)+'%':'-')+' · '+rec+'">'+fmt(r.dd,1)+'%<div style="font-size:9px;color:var(--t3)">'+rec+'</div></td>';};
+  let h='<div class="nav-sec-head">🌪️ วิกฤตในอดีต — ตรวจจับอัตโนมัติจาก NAV ทุกกอง ('+events.length+' เหตุการณ์)</div><div class="ccrd">'
+    +'<div style="font-size:11px;color:var(--t2);margin-bottom:8px;line-height:1.6">เกณฑ์ = กองร่วงจากจุดสูงสุด ≥ ความผันผวนรายปีของกองนั้น (ขั้นต่ำ 2% สูงสุด 20%) · จุดต่ำสุดห่างกันไม่เกิน ~6 เดือน = เหตุการณ์เดียว · ช่อง = DD สูงสุดของแผนนั้นในช่วงเหตุการณ์ (ถือไม่ rebalance) · <b>"ไม่มีข้อมูล" = กองยังไม่เปิด ไม่ได้แปลว่าไม่ตก</b></div>'
+    +'<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:11px;font-family:var(--mono);min-width:900px;width:100%"><thead><tr style="color:var(--t2);border-bottom:1px solid var(--b2)"><th style="padding:5px;text-align:left">เหตุการณ์</th><th style="padding:5px;text-align:left">ช่วง</th><th style="padding:5px;text-align:left">กองที่เข้าเกณฑ์</th>'
+    +plans.map(p=>'<th style="padding:5px;text-align:right">'+esc(p[0])+'</th>').join('')+'</tr></thead><tbody>';
+  for(const ev of evs){
+    const res=plans.map(p=>planInEvent(nav,p[1],ev));
+    h+='<tr style="border-bottom:1px solid var(--b1)"><td style="padding:5px;font-weight:700;color:var(--gold)">'+esc(_evName(nav,ev))+(ev.ongoing?' <span style="color:var(--red);font-size:10px">ยังไม่จบ</span>':'')+'</td>'
+      +'<td style="padding:5px;color:var(--t2);white-space:nowrap">'+fDt(nav[ev.start].date)+' → '+fDt(nav[ev.end].date)+'</td>'
+      +'<td style="padding:5px;color:var(--t2)">'+esc(ev.funds.map(f=>(FM[f]&&FM[f].s)||f).join(', '))+'</td>'+res.map(cell).join('')+'</tr>';
+  }
+  h+='</tbody></table></div>';
+  // ความยาวข้อมูลแต่ละกอง
+  h+='<div style="font-size:10px;color:var(--t3);margin-top:8px;line-height:1.6">ข้อมูลเริ่ม: '+Object.entries(thr).sort((a,b)=>a[1].start-b[1].start).map(([f,t])=>esc((FM[f]&&FM[f].s)||f)+' '+nav[t.start].date.getFullYear()+' (เกณฑ์ '+(t.thr*100).toFixed(0)+'%)').join(' · ')+'</div>';
+  // replay
+  if(cur){
+    const mixes=[['พอร์ตปัจจุบัน',cur.w],['A65',{A65:1}],['A75',{A75:1}],['F75:G25',{F:.75,G:.25}]];
+    h+='<div style="margin-top:14px;font-size:12px;font-weight:700;color:var(--text)">ถ้าเหตุการณ์แบบนี้เกิดกับพอร์ตวันนี้ (฿'+fmt(cur.V0,0)+' + นำส่ง ~฿'+fmt(cur.monthly,0)+'/เดือน)</div>'
+      +'<div style="font-size:10px;color:var(--t3);margin:2px 0 6px">ช่อง = ขาดทุนสูงสุดเทียบเงินที่ใส่ไปทั้งหมด (บาท) · ฟื้น = กี่เดือนกว่ามูลค่าจะกลับมา ≥ เงินที่ใส่ไป (เงินนำส่งช่วยเร่ง) · เริ่มนับจากจุดสูงสุดก่อนเหตุการณ์</div>'
+      +'<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:11px;font-family:var(--mono);min-width:620px;width:100%"><thead><tr style="color:var(--t2);border-bottom:1px solid var(--b2)"><th style="padding:5px;text-align:left">เหตุการณ์</th>'+mixes.map(m=>'<th style="padding:5px;text-align:right">'+esc(m[0])+'</th>').join('')+'</tr></thead><tbody>';
+    for(const ev of evs){
+      h+='<tr style="border-bottom:1px solid var(--b1)"><td style="padding:5px;color:var(--gold)">'+esc(_evName(nav,ev))+'</td>';
+      for(const m of mixes){
+        const r=crisisReplay(nav,m[1],ev,cur.V0,cur.monthly);
+        if(!r){h+='<td style="padding:5px;text-align:center;color:var(--t3)">ไม่มีข้อมูล</td>';continue;}
+        const rec=r.months!=null?'ฟื้น '+r.months.toFixed(1)+' ด.':(r.worst<0?'ยังไม่ฟื้น (ข้อมูลถึง '+r.coveredMonths.toFixed(0)+' ด.)':'ไม่ขาดทุน');
+        h+='<td style="padding:5px;text-align:right;color:'+(r.worst<0?'var(--red)':'var(--green)')+'">'+(r.worst<0?'−฿'+fmt(-r.worst,0)+' ('+fmt(r.worstPct,1)+'%)':'฿0')+'<div style="font-size:9px;color:var(--t3)">'+rec+'</div></td>';
+      }
+      h+='</tr>';
+    }
+    h+='</tbody></table></div>';
+  }else h+='<div style="font-size:11px;color:var(--t3);margin-top:10px">โหลดชีต Transaction เพื่อดูว่าเหตุการณ์เหล่านี้จะกระทบพอร์ตวันนี้กี่บาท</div>';
+  h+='</div>';
+  sec.innerHTML=h;
+}
+
+// ================================================================
+//  Phase 3 — Monte Carlo (ตั้งความคาดหวัง ไม่ใช่หาแผนที่ดีที่สุด)
+//  • stationary block bootstrap ของผลตอบแทน "รายเดือน" (บล็อกยาวเฉลี่ย MC_BLOCK เดือน)
+//  • ทุกแผนใช้ "เดือนที่สุ่มได้ชุดเดียวกัน" → เทียบเป็นคู่ P(A>B) ได้ตรงๆ
+//  • "แบบระวัง" = ผลตอบแทนเฉลี่ยรายเดือนเหลือครึ่งเดียว (ความผันผวนเท่าเดิม)
+//  • calibration: ย้อนไปยืนที่แต่ละเดือนในอดีต ใช้แค่ข้อมูลก่อนหน้า สร้างกรวย แล้วดูว่าผลจริงตกในกรวยกี่ %
+//  ข้อจำกัด: สุ่มได้เฉพาะเดือนที่ "ทุกแผนที่เลือก" มีข้อมูล → บอกจำนวนเดือนทุกครั้ง
+// ================================================================
+const MC_BLOCK=6, MC_PATHS=2000, MC_SEED=20261207, MC_CAL_SIMS=400;
+const MC_PLANS_DEFAULT=['_cur','A65','A75','F75:G25'];
+const MC_PLAN_DEFS={'A65':{A65:1},'A75':{A75:1},'F75:G25':{F:.75,G:.25},'TH':{TH:1},'F':{F:1},'G':{G:1},'PR':{PR:1},'B':{B:1},'MM':{Money_Market:1},'Base_Plan':{Base_Plan:1},'A35':{A35:1},'F50:TH25:G25':{F:.5,TH:.25,G:.25}};
+let MC_SEL=MC_PLANS_DEFAULT.slice(), MC_YEARS=5, MC_MODE='hist', MC_RESULT=null, MC_CAL=null, _mcBusy=false;
+function _rng(seed){let a=seed>>>0;return()=>{a=(a+0x6D2B79F5)>>>0;let t=a;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return((t^(t>>>14))>>>0)/4294967296;};}
+// NAV รายวัน → ผลตอบแทนรายเดือนของแต่ละกอง {months:['2023-04',…], r:{F:[…]}} (null = ไม่มีข้อมูลเดือนนั้น)
+function monthlyReturns(nav,funds){
+  const lastBy={};   // 'YYYY-MM' → แถว NAV วันสุดท้ายของเดือน
+  for(const n of nav){const k=n.date.getFullYear()+'-'+String(n.date.getMonth()+1).padStart(2,'0');lastBy[k]=n;}
+  let months=Object.keys(lastBy).sort();const r={};
+  // เดือนล่าสุดที่ยังไม่จบ (NAV ล่าสุดก่อนวันที่ 20) ไม่นับ — ไม่งั้นได้ "เดือน" ที่มีแค่ไม่กี่วัน
+  if(months.length&&lastBy[months[months.length-1]].date.getDate()<20)months=months.slice(0,-1);
+  for(const f of funds){r[f]=[];for(let i=1;i<months.length;i++){const a=lastBy[months[i-1]].funds[f],b=lastBy[months[i]].funds[f];r[f].push(a>0&&b>0?b/a-1:null);}}
+  return{months:months.slice(1),r};
+}
+// ผลตอบแทนรายเดือนของแผนผสม (ปรับสัดส่วนกลับทุกเดือน) บนเดือนที่ทุกกองมีข้อมูล
+function planMonthly(mr,alloc){
+  const fs=Object.keys(alloc).filter(f=>alloc[f]>0);
+  return mr.months.map((_,i)=>{let s=0;for(const f of fs){const x=mr.r[f]&&mr.r[f][i];if(x==null)return null;s+=alloc[f]*x;}return s;});
+}
+// stationary block bootstrap: ลำดับ index ของเดือน (ใช้ร่วมทุกแผน = paired)
+function bootIdx(n,len,rnd,block){
+  const out=new Array(len);let j=Math.floor(rnd()*n);
+  for(let t=0;t<len;t++){if(t>0){if(rnd()<1/block)j=Math.floor(rnd()*n);else j=(j+1)%n;}out[t]=j;}
+  return out;
+}
+/** series: {name:[r รายเดือน]} (ความยาวเท่ากัน ไม่มี null) → percentile ของมูลค่าปลายทาง/รายเดือน, P(ขาดทุน), DD, P(A>B) */
+function mcSimulate(series,opt){
+  const o=Object.assign({months:60,paths:MC_PATHS,V0:100000,monthly:0,block:MC_BLOCK,seed:MC_SEED,haircut:0},opt||{});
+  const names=Object.keys(series);const n=series[names[0]].length;
+  const adj={};for(const k of names){const m=series[k].reduce((a,b)=>a+b,0)/n;adj[k]=series[k].map(x=>x-o.haircut*m);}
+  const rnd=_rng(o.seed);
+  const fin={},dd={},band={};for(const k of names){fin[k]=new Float64Array(o.paths);dd[k]=new Float64Array(o.paths);band[k]=[];}
+  const path={};for(const k of names)path[k]=Array.from({length:o.months+1},()=>new Float64Array(o.paths));
+  for(let p=0;p<o.paths;p++){
+    const ix=bootIdx(n,o.months,rnd,o.block);
+    for(const k of names){
+      let v=o.V0,pk=1,idx=1,mdd=0;path[k][0][p]=v;
+      for(let t=0;t<o.months;t++){const r=adj[k][ix[t]];v=v*(1+r)+o.monthly;idx*=1+r;if(idx>pk)pk=idx;const d=idx/pk-1;if(d<mdd)mdd=d;path[k][t+1][p]=v;}
+      fin[k][p]=v;dd[k][p]=mdd;
+    }
+  }
+  const q=(arr,x)=>{const s=Float64Array.from(arr).sort();const i=(s.length-1)*x,lo=Math.floor(i),hi=Math.ceil(i);return s[lo]+(s[hi]-s[lo])*(i-lo);};
+  const paid=o.V0+o.monthly*o.months;
+  const res={names,months:o.months,paths:o.paths,paid,n,stats:{},pairs:{}};
+  for(const k of names){
+    res.stats[k]={p5:q(fin[k],.05),p25:q(fin[k],.25),p50:q(fin[k],.5),p75:q(fin[k],.75),p95:q(fin[k],.95),
+      pLoss:fin[k].filter(v=>v<paid).length/o.paths,ddMed:q(dd[k],.5)*100,dd5:q(dd[k],.05)*100};
+    band[k]=path[k].map(col=>[q(col,.05),q(col,.25),q(col,.5),q(col,.75),q(col,.95)]);
+  }
+  res.band=band;
+  for(const a of names)for(const b of names)if(a!==b){let w=0;for(let p=0;p<o.paths;p++)if(fin[a][p]>fin[b][p])w++;res.pairs[a+'|'+b]=w/o.paths;}
+  return res;
+}
+/** calibration: ยืนที่เดือน t (ต้องมีข้อมูลก่อนหน้า ≥ minHist เดือน) → bootstrap จาก r[0..t) → กรวย h เดือน → ผลจริงอยู่ในกรวยไหม */
+function mcCalibrate(r,opt){
+  const o=Object.assign({h:12,minHist:36,sims:MC_CAL_SIMS,block:MC_BLOCK,seed:MC_SEED,haircut:0},opt||{});
+  const x=r.filter(v=>v!=null);let in90=0,in50=0,below=0,n=0;const rnd=_rng(o.seed);
+  for(let t=o.minHist;t+o.h<=x.length;t++){
+    const hist=x.slice(0,t);const m=hist.reduce((a,b)=>a+b,0)/t;const adj=hist.map(v=>v-o.haircut*m);
+    const sims=new Float64Array(o.sims);
+    for(let s=0;s<o.sims;s++){const ix=bootIdx(t,o.h,rnd,o.block);let g=1;for(const j of ix)g*=1+adj[j];sims[s]=g;}
+    sims.sort();const q=p=>sims[Math.round((o.sims-1)*p)];
+    let act=1;for(let k=t;k<t+o.h;k++)act*=1+x[k];
+    if(act>=q(.05)&&act<=q(.95))in90++;if(act>=q(.25)&&act<=q(.75))in50++;if(act<q(.05))below++;n++;
+  }
+  return{n,in90:n?in90/n:null,in50:n?in50/n:null,below5:n?below/n:null,months:x.length};
+}
+function _mcCur(){const c=(typeof _curMix==='function')?_curMix():null;return c;}
+function _mcBuild(){
+  const cur=_mcCur();
+  const defs=MC_SEL.map(k=>k==='_cur'?(cur?['พอร์ตปัจจุบัน ('+_allocLabel(cur.w)+')',cur.w]:null):[k,MC_PLAN_DEFS[k]]).filter(Boolean);
+  const funds=[...new Set(defs.flatMap(d=>Object.keys(d[1])))];
+  const mr=monthlyReturns(NAV_PORT,funds);
+  const raw=defs.map(d=>[d[0],planMonthly(mr,d[1])]);
+  // เดือนที่ทุกแผนมีข้อมูล
+  const ok=mr.months.map((_,i)=>raw.every(([,s])=>s[i]!=null));
+  const series={};for(const[name,s]of raw)series[name]=s.filter((_,i)=>ok[i]);
+  const used=mr.months.filter((_,i)=>ok[i]);
+  return{cur,defs,series,used};
+}
+async function runMC(){
+  if(_mcBusy||!NAV_PORT||!NAV_PORT.length)return;
+  _mcBusy=true;const out=el('mc-out');if(out)out.innerHTML='<div style="color:var(--t3);font-size:12px">กำลังจำลอง…</div>';
+  await new Promise(r=>setTimeout(r,20));
+  try{
+    const b=_mcBuild();
+    if(b.used.length<24){MC_RESULT={err:'แผนที่เลือกมีข้อมูลร่วมกันแค่ '+b.used.length+' เดือน (ต้อง ≥ 24) — เอาแผนที่เพิ่งเปิดออก'};}
+    else{
+      const V0=b.cur?b.cur.V0:100000,monthly=b.cur?b.cur.monthly:0;
+      const common={months:MC_YEARS*12,V0,monthly};
+      MC_RESULT={b,hist:mcSimulate(b.series,common),safe:mcSimulate(b.series,Object.assign({haircut:.5},common)),V0,monthly};
+    }
+    await new Promise(r=>setTimeout(r,0));
+    // calibration ด้วยกองประวัติยาว (ไม่ขึ้นกับแผนที่เลือก) — คิดครั้งเดียว
+    if(!MC_CAL){
+      const mr=monthlyReturns(NAV_PORT,['Base_Plan','A65','A35']);
+      MC_CAL={};
+      for(const f of ['Base_Plan','A65','A35']){
+        MC_CAL[f]={hist:mcCalibrate(mr.r[f]),safe:mcCalibrate(mr.r[f],{haircut:.5})};
+        await new Promise(r=>setTimeout(r,0));
+      }
+    }
+  }catch(e){MC_RESULT={err:e.message};}
+  _mcBusy=false;renderMC();
+}
+function setMCSel(k,on){const i=MC_SEL.indexOf(k);if(on&&i<0)MC_SEL.push(k);if(!on&&i>=0)MC_SEL.splice(i,1);MC_RESULT=null;renderMC();}
+function setMCYears(y){MC_YEARS=y;MC_RESULT=null;renderMC();}
+function setMCMode(m){MC_MODE=m;renderMC();}
+function renderMC(){
+  const sec=el('sim-mc-sec');if(!sec)return;
+  if(!NAV_PORT||NAV_PORT.length<300){sec.innerHTML='<div class="nav-sec-head">🎲 Monte Carlo</div><div class="ccrd" style="color:var(--t3);font-size:12px">โหลดข้อมูล NAV ก่อน</div>';return;}
+  const keys=['_cur'].concat(Object.keys(MC_PLAN_DEFS));
+  let h='<div class="nav-sec-head">🎲 Monte Carlo — ตั้งความคาดหวัง (สุ่มจากผลตอบแทนรายเดือนจริง)</div><div class="ccrd">'
+    +'<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:11px;margin-bottom:8px">แผน: '
+    +keys.map(k=>'<label style="display:inline-flex;gap:3px;align-items:center;padding:2px 6px;border:1px solid var(--b2);border-radius:6px;cursor:pointer"><input type="checkbox" '+(MC_SEL.includes(k)?'checked':'')+' onchange="setMCSel(\''+k+'\',this.checked)">'+(k==='_cur'?'พอร์ตปัจจุบัน':esc(k))+'</label>').join('')
+    +'</div><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:11px;margin-bottom:10px">ระยะ: '
+    +[1,3,5,10].map(y=>'<button class="navpbtn'+(MC_YEARS===y?' active':'')+'" onclick="setMCYears('+y+')">'+y+' ปี</button>').join('')
+    +' <span style="margin-left:10px">มุมมอง:</span> <button class="navpbtn'+(MC_MODE==='hist'?' active':'')+'" onclick="setMCMode(\'hist\')">ตามประวัติ</button><button class="navpbtn'+(MC_MODE==='safe'?' active':'')+'" onclick="setMCMode(\'safe\')">แบบระวัง</button>'
+    +' <button class="navpbtn" style="margin-left:auto" onclick="runMC()">▶ จำลอง</button></div><div id="mc-out">';
+  const R=MC_RESULT;
+  if(!R)h+='<div style="color:var(--t3);font-size:12px">กด ▶ จำลอง ('+MC_PATHS.toLocaleString()+' เส้นทาง)</div>';
+  else if(R.err)h+='<div style="color:var(--amber);font-size:12px">'+esc(R.err)+'</div>';
+  else{
+    const S=MC_MODE==='safe'?R.safe:R.hist,u=R.b.used;
+    h+='<div style="font-size:11px;color:var(--t2);margin-bottom:8px;line-height:1.6">สุ่มจากข้อมูลจริง <b style="color:'+(u.length<60?'var(--amber)':'var(--text)')+'">'+u.length+' เดือน</b> ('+u[0]+' → '+u[u.length-1]+') — เดือนที่ทุกแผนที่เลือกมีข้อมูล'+(u.length<60?' · <b>ข้อมูลสั้น: กรวยจะสะท้อนแค่ช่วงตลาดนี้</b>':'')
+      +'<br>เริ่ม ฿'+fmt(R.V0,0)+' + นำส่ง ฿'+fmt(R.monthly,0)+'/เดือน · '+MC_YEARS+' ปี → ใส่เงินรวม ฿'+fmt(S.paid,0)+' · '+(MC_MODE==='safe'?'<b>แบบระวัง</b>: ผลตอบแทนเฉลี่ยเหลือครึ่ง':'<b>ตามประวัติ</b>')+' · บล็อกเฉลี่ย '+MC_BLOCK+' เดือน · seed '+MC_SEED+'</div>';
+    h+='<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:11px;font-family:var(--mono);min-width:700px;width:100%"><thead><tr style="color:var(--t2);border-bottom:1px solid var(--b2)"><th style="padding:5px;text-align:left">แผน</th><th style="padding:5px;text-align:right">แย่ (P5)</th><th style="padding:5px;text-align:right">P25</th><th style="padding:5px;text-align:right">กลาง (P50)</th><th style="padding:5px;text-align:right">P75</th><th style="padding:5px;text-align:right">ดี (P95)</th><th style="padding:5px;text-align:right">โอกาสต่ำกว่าเงินที่ใส่</th><th style="padding:5px;text-align:right">DD กลาง / แย่</th></tr></thead><tbody>';
+    for(const k of S.names){const s=S.stats[k];
+      h+='<tr style="border-bottom:1px solid var(--b1)"><td style="padding:5px">'+esc(k)+'</td>'+[s.p5,s.p25,s.p50,s.p75,s.p95].map((v,i)=>'<td style="padding:5px;text-align:right;'+(i===2?'font-weight:700;color:var(--text)':'color:var(--t2)')+'">฿'+fmt(v,0)+'</td>').join('')
+        +'<td style="padding:5px;text-align:right;color:'+(s.pLoss>.1?'var(--red)':'var(--t2)')+'">'+(s.pLoss*100).toFixed(0)+'%</td><td style="padding:5px;text-align:right">'+fmt(s.ddMed,1)+'% / '+fmt(s.dd5,1)+'%</td></tr>';}
+    h+='</tbody></table></div>';
+    // paired
+    if(S.names.length>1){
+      h+='<div style="margin-top:10px;font-size:11px;color:var(--t2)"><b>เทียบเป็นคู่ (เดือนที่สุ่มชุดเดียวกัน)</b> — ช่อง = โอกาสที่แถวจบสูงกว่าคอลัมน์ · ใกล้ 50% = แยกไม่ออก</div><div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:11px;font-family:var(--mono);margin-top:4px"><tr><td></td>'+S.names.map(n=>'<th style="padding:4px 8px;color:var(--t2);font-weight:600">'+esc(n.split(' (')[0])+'</th>').join('')+'</tr>';
+      for(const a of S.names){h+='<tr><th style="padding:4px 8px;text-align:left;color:var(--t2);font-weight:600">'+esc(a.split(' (')[0])+'</th>';
+        for(const b of S.names){if(a===b){h+='<td style="padding:4px 8px;text-align:center;color:var(--t3)">—</td>';continue;}const p=S.pairs[a+'|'+b];
+          h+='<td style="padding:4px 8px;text-align:center;color:'+(p>=.7?'var(--green)':p<=.3?'var(--red)':'var(--t2)')+'">'+(p*100).toFixed(0)+'%</td>';}
+        h+='</tr>';}
+      h+='</table></div>';
+    }
+    h+='<div class="chart-box" style="height:240px;margin-top:12px"><canvas id="mc-chart"></canvas></div>';
+  }
+  // calibration
+  if(MC_CAL){
+    h+='<div style="margin-top:12px;font-size:11px;color:var(--t2);line-height:1.7"><b>ตรวจกรวยย้อนหลัง (calibration)</b> — ยืนทุกเดือนในอดีต ใช้แค่ข้อมูลก่อนหน้า สร้างกรวย 12 เดือน แล้วดูผลจริง · ถ้ากรวยซื่อตรง: ช่วง P5–P95 ควรจับได้ ~90% · P25–P75 ~50%<br>';
+    for(const[f,c]of Object.entries(MC_CAL)){const x=c[MC_MODE==='safe'?'safe':'hist'];
+      if(!x.n){h+=esc(f)+': ข้อมูลไม่พอ<br>';continue;}
+      const good=Math.abs(x.in90-.9)<=.07;
+      h+='<span style="color:'+(good?'var(--green)':'var(--amber)')+'">●</span> '+esc((FM[f]&&FM[f].s)||f)+' ('+x.months+' เดือน, ทดสอบ '+x.n+' ครั้ง): P5–P95 จับได้ <b>'+(x.in90*100).toFixed(0)+'%</b> · P25–P75 <b>'+(x.in50*100).toFixed(0)+'%</b> · ผลจริงแย่กว่า P5 '+(x.below5*100).toFixed(0)+'%<br>';}
+    h+='<span style="color:var(--t3)">ใช้กองประวัติยาว (Base_Plan ตั้งแต่ 1997, A65/A35 ตั้งแต่ 2010–13) เพราะกองหุ้นล้วนยังสั้นเกินจะตรวจ · ถ้าจับได้น้อยกว่าที่อ้างมาก = กรวยแคบเกินจริง ให้ดู "แบบระวัง" ประกอบ</span></div>';
+  }
+  h+='<div style="font-size:10px;color:var(--t3);margin-top:8px">* แผนผสมคิดแบบปรับสัดส่วนกลับทุกเดือน · เงินนำส่งคงที่ (เฉลี่ย 3 งวดล่าสุด) · ไม่มีปุ่ม "หาแผนที่ดีที่สุด" โดยตั้งใจ — ใช้ดูช่วงที่เป็นไปได้ ไม่ใช่คำทำนาย</div></div></div>';
+  sec.innerHTML=h;
+  if(R&&!R.err)_mcChart(MC_MODE==='safe'?R.safe:R.hist);
+}
+let mcChart=null;
+function _mcChart(S){
+  const cv=el('mc-chart');if(!cv||typeof Chart==='undefined')return;
+  if(mcChart){try{mcChart.destroy();}catch(_){}mcChart=null;}
+  const k=S.names[0],b=S.band[k];const labels=b.map((_,t)=>t%12===0?'ปี '+(t/12):'');
+  const line=(i,lab,col,fill)=>({label:lab,data:b.map(x=>Math.round(x[i])),borderColor:col,backgroundColor:fill||'transparent',fill:fill?'-1':false,pointRadius:0,borderWidth:i===2?2:1,tension:.2});
+  const ds=[line(0,'P5','rgba(255,61,90,.6)'),line(4,'P95','rgba(0,230,118,.6)','rgba(45,212,191,.06)'),line(1,'P25','rgba(255,193,32,.5)'),line(3,'P75','rgba(255,193,32,.5)','rgba(255,193,32,.08)'),line(2,'P50 '+k,'#ffc120')];
+  const paidLine={label:'เงินที่ใส่',data:b.map((_,t)=>Math.round(S.paid-(S.months-t)*((S.paid-b[0][2])/S.months))),borderColor:'#6b7f95',borderDash:[4,3],pointRadius:0,borderWidth:1,fill:false};
+  mcChart=new Chart(cv.getContext('2d'),{type:'line',data:{labels,datasets:ds.concat([paidLine])},options:{responsive:true,maintainAspectRatio:false,animation:false,
+    plugins:{legend:{labels:{color:'#9fb3c8',boxWidth:10,font:{size:10}}},tooltip:{mode:'index',intersect:false,callbacks:{title:c=>'เดือน '+c[0].dataIndex,label:c=>c.dataset.label+': ฿'+c.parsed.y.toLocaleString()}}},
+    scales:{x:{ticks:{color:'#6b7f95',autoSkip:false,font:{size:10}},grid:{color:'rgba(255,255,255,.04)'}},y:{ticks:{color:'#6b7f95',font:{size:10},callback:v=>'฿'+(v/1000).toFixed(0)+'k'},grid:{color:'rgba(255,255,255,.06)'}}}}});
+}
+
 function switchTab(id, btn) {
   document.querySelectorAll('.tab-panel').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
@@ -6925,6 +7401,7 @@ function switchTab(id, btn) {
   if(id==='nav'&&NAV_PORT.length>0){
     requestAnimationFrame(()=>renderNavTab());
   }
+  if(id==='sim')renderSimTab();
 }
 function portTab(btn,id){
   document.querySelectorAll('.ttbtn').forEach(b=>b.classList.remove('active'));
@@ -7248,7 +7725,46 @@ function renderFsChart(chartKey){
 // Structure: tab → versions[] → version{ ver, algo, releases[] } → release{ date, groups[] }
 // "date" can be YYYY-MM-DD or null (for releases without tracked date)
 const CHANGELOG_DATA = {
+  sim: [
+    {date:'2026-12-07 · v31', groups:[
+      {title:'★ แท็บใหม่ 🧪 Simulation — เลือกแผนถือยาว + ตั้งความคาดหวัง (ไม่ใช่จับจังหวะ)', items:[
+        'หลักออกแบบ: รายงานเป็นช่วงเสมอ · บอกความยาวข้อมูลทุกครั้ง · กองไหนไม่มีข้อมูลช่วงนั้น = เขียนว่า <b>ไม่มีข้อมูล</b> ไม่เดา/ไม่ใช้ตัวแทน · <b>ไม่มีปุ่ม &quot;หาแผนที่ดีที่สุด&quot;</b> โดยตั้งใจ'
+      ]},
+      {title:'Phase 1 — Forward test (ทำตามแอปจริงไปข้างหน้า)', items:[
+        '<code>forward/engine.js</code> รันโค้ดสัญญาณ <b>ตัวจริงของแอป</b> (<code>computeSignalV29</code> + <code>makeDecisionV29</code>) จากไฟล์ที่แช่แข็ง <code>forward/frozen/V31_6d7a19f2.html</code> (sha256 จดใน log) · ไม่ใช่ engine เขียนใหม่ (บทเรียน: engine ≠ แอป)',
+        'สาย: <b>V31 ทำตามแอปเป๊ะ</b> · <b>V31 รอยืนยัน 10 วัน + TH≤50</b> · ถือ A75 / A65 / F75:G25 · เริ่ม 2 ธ.ค. 2026 ที่ 1.0 เท่ากัน · เห็น NAV วัน i → สลับที่ NAV วัน i+2 · quota 12/ปี',
+        '<b>append-only:</b> วันที่คิดแล้วไม่คิดใหม่ (FRED ถูก revise ได้) · แก้กลยุทธ์ = เพิ่มสายใหม่ ไม่ทับ · <b>พอร์ตจริงไม่อยู่ใน log</b> (repo public) — แอปคิด TWR พอร์ตจริงช่วงเดียวกันเองจากชีต TX แล้ววางเทียบ',
+        'GitHub Actions <code>.github/workflows/forward.yml</code> รันวันทำการ 15:30 น. · NAV จากชีต ALLDatabase Online (secret <code>NAV_CSV_URL</code>) · FRED จาก fredgraph ตรง · API กบข ตอนนี้ตอบหน้า Incapsula (บล็อกบอท) จึงไม่ใช้',
+        'ยังไม่มีสาย V28: แอป V28 ผูกกับสถานะ UI (online learning, trailing stop จาก TX) — ไฟล์แช่แข็ง <code>V28_4db94797.html</code> เตรียมไว้แล้ว',
+        'ตรวจ engine: ปี 2026 สาย &quot;ทำตามแอปเป๊ะ&quot; ใช้ quota ครบ 12 ภายใน ก.พ. +10.1% DD −11.6% (ใกล้ผลจำลองเดิมในเบราว์เซอร์ +10.5% / −11.1%) · test 23 ข้อ (append-only, T+2, quota, G≤25, sha256, B&amp;H เทียบ NAV ตรง)'
+      ]},
+      {title:'Phase 2 — วิกฤตในอดีต (ตรวจจับอัตโนมัติ)', items:[
+        'เกณฑ์ปรับตามความผันผวนของกองเอง: ร่วงจากจุดสูงสุด ≥ vol รายปีของกองนั้น (ขั้นต่ำ 2% สูงสุด 20%) · จุดต่ำสุดห่างกัน ≤ ~6 เดือน = เหตุการณ์เดียว · ข้อมูลจริงเจอ 12 เหตุการณ์ (2008 → พ.ย. 2026 ที่ยังไม่จบ)',
+        'ตาราง เหตุการณ์ × แผน (พอร์ตปัจจุบัน, A65, A75, F75:G25, TH, F, G, PR, B, MM, Base_Plan) = DD สูงสุด + กี่เดือนฟื้น',
+        'เล่นซ้ำกับพอร์ตวันนี้ + เงินนำส่งเฉลี่ย 3 งวดล่าสุด → ขาดทุนสูงสุดเป็นบาท และกี่เดือนกว่ามูลค่าจะกลับมา ≥ เงินที่ใส่ไป'
+      ]},
+      {title:'Phase 3 — Monte Carlo + ตรวจกรวยย้อนหลัง', items:[
+        'stationary block bootstrap ผลตอบแทน <b>รายเดือน</b> (บล็อกเฉลี่ย 6 เดือน, 2,000 เส้นทาง, seed คงที่) · <b>ทุกแผนใช้เดือนที่สุ่มชุดเดียวกัน</b> → ตาราง P(แผน A จบสูงกว่า B)',
+        'มุมมอง <b>ตามประวัติ</b> คู่ <b>แบบระวัง</b> (ผลตอบแทนเฉลี่ยเหลือครึ่ง ความผันผวนเท่าเดิม) · ระยะ 1/3/5/10 ปี · กรวย P5–P95 · โอกาสต่ำกว่าเงินที่ใส่ · DD',
+        '<b>calibration:</b> ยืนทุกเดือนในอดีตด้วยข้อมูลก่อนหน้าเท่านั้น สร้างกรวย 12 เดือนแล้วดูผลจริง · ผลกับข้อมูลจริง: Base_Plan จับได้ 87% · A35 84% · <b>A65 แค่ 72%</b> (ควร ~90%) = กรวยแคบเกินจริง → แอปบอกตรงๆ ให้ดูแบบระวังประกอบ',
+        'บอกจำนวนเดือนที่สุ่มได้ทุกครั้ง (เช่น พอร์ตปัจจุบัน+A75+F75:G25 มีข้อมูลร่วมแค่ 44 เดือน 2023-04 → 2026-11 = สะท้อนแค่ช่วงตลาดนี้ ทองขึ้นแรง)',
+        'test 26 ข้อ <code>tests/sim_test.js</code>: episode สังเคราะห์, DD/replay เทียบคำนวณอิสระ, ผลคงที่ = สูตรปิด, seed ซ้ำได้, calibration ของวิธีเองกับข้อมูลสุ่ม iid ได้ ~90%'
+      ]}
+    ]}
+  ],
   port: [
+    {date:'2026-12-07 · v31', groups:[
+      {title:'★ V.31 เริ่มต้น (Phase 0 ของแท็บ Simulation) — สัญญาณ/ตัวเลขเหมือน v30 ทุกตัว', items:[
+        '<b>ไฟล์ใหม่</b> <code>GPF_LiveTrade_v31.html</code> (ALGO <code>v7.31</code>) · v30 เก็บเป็น baseline · logic สัญญาณไม่เปลี่ยน',
+        '<b>ชุดทดสอบอัตโนมัติ</b> <code>node &quot;Live trade/tests/run.js&quot;</code> — รันสคริปต์จริงของแอปใน node กับข้อมูล snapshot (NAV/TX/FRED) แล้วตรวจ 40 ข้อ: cost ทุกที่ = <code>calcDeposits</code> · Σ P&amp;L รายปี = กำไรรวม · ทบ heatmap รายเดือน = % รายปี · MaxDD การ์ด = แถวรวม = ก้นเส้นกราฟ · Σ Rebalance ROI + ช่วงก่อนสลับแรก = กำไรรวม · ไม่มี unit ติดลบ · golden numbers (มูลค่า 201,719.24 / cost 192,903.00 / P&amp;L +8,816.24 / MaxDD −9.07% / TWR 24-25-26 = −0.76/+9.36/+4.45% / ROI 9/15 +6,563.99)',
+        '<b>ทดสอบตัว test:</b> <code>tests/sabotage.js</code> ฉีดบั๊กเก่า 5 แบบ (ROI จบ next−1 วัน, Sim อ่านเงินนำส่งคนละนิยาม, heatmap คลาด, unit ติดลบ, golden เพี้ยน) → จับได้ 5/5',
+        '<b>สคริปต์ deploy มีด่าน test</b> <code>tests/deploy.ps1</code> — test ทุกชุด (run / forward_test / sim_test) + <code>node --check</code> + เช็คว่าไม่มีค่าจาก .env ในไฟล์ที่จะขึ้นเว็บ ต้องผ่านก่อนถึงจะ copy ไป <code>GPF_ALL.html</code> + <code>forward/</code> + workflow / commit / push'
+      ]},
+      {title:'แถบเตือน NAV เก่า', items:[
+        '<b>ใหม่:</b> ถ้า NAV ล่าสุดเก่ากว่า <b>3 วันทำการ</b> (นับจากวันนี้ ข้ามเสาร์-อาทิตย์ · กบข ช้า T-2 อยู่แล้ว) → แถบเหลืองบนแท็บ Portfolio แบบเดียวกับ data guard บอกจำนวนวันและวันที่ของ NAV · ชีต/ตัวดึง NAV อาจหยุดอัปเดต → ตัวเลขทั้งแอปค้างเงียบๆ',
+        'ไม่นับวันหยุดนักขัตฤกษ์ → ช่วงหยุดยาวอาจเตือนเกินจริง (ตั้งใจให้เตือนเกินดีกว่าเงียบ)'
+      ]}
+    ]},
     {date:'2026-12-06 · v30', groups:[
       {title:'★ Rebalance ROI: PnL วันสลับหาย + คอลัมน์ +30d/+90d รวมเงินนำส่ง', items:[
         '<b>★ PnL หาย 3,274฿ (37% ของกำไรรวม ณ 2 ธ.ค. 69):</b> แต่ละแถวจบที่ <i>วันก่อนสลับครั้งถัดไป 1 วัน</i> แต่แถวถัดไปเริ่มที่วันสลับ → การเคลื่อนไหวของวันสลับไม่อยู่ในแถวไหนเลย · Σ PnL ทุกแถว 5,442 ขณะที่กำไรจริง 8,816',

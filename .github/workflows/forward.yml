@@ -1,0 +1,35 @@
+# GPF forward test — runs the frozen app signal code once per weekday and appends to forward/log.json
+# Copy to .github/workflows/forward.yml in the GPF-Web-Cal repo (deploy.ps1 does this).
+# Needs repository secret NAV_CSV_URL = published CSV URL of the ALLDatabase Online tab.
+name: forward-test
+on:
+  schedule:
+    - cron: '30 8 * * 1-5'   # 15:30 Asia/Bangkok, after the Apps Script NAV update (13:00-14:00)
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: forward-test
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run forward engine
+        env:
+          NAV_CSV_URL: ${{ secrets.NAV_CSV_URL }}
+          TZ: Asia/Bangkok
+        run: node forward/engine.js
+      - name: Commit log
+        run: |
+          git config user.name "gpf-forward-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add forward/log.json
+          if git diff --cached --quiet; then echo "no change"; exit 0; fi
+          git commit -m "forward: log $(TZ=Asia/Bangkok date +%F)"
+          git push

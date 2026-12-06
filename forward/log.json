@@ -1,0 +1,251 @@
+{
+ "schema": 1,
+ "start": "2026-12-02",
+ "created": "2026-12-06T22:23:27.021Z",
+ "lines": {
+  "v31_app": {
+   "label": "V31 ทำตามแอปเป๊ะ",
+   "kind": "v29",
+   "rule": "app",
+   "note": "computeSignalV29 + makeDecisionV29 ของแอป · สลับทุกครั้งที่แอปบอก SWITCH (diff ≥10%, quota เหลือ)",
+   "frozen": {
+    "file": "V31_6d7a19f2.html",
+    "sha256": "6d7a19f206ba5490aeb4f789ff1f4b0ad1d205b8055d68edda74a69641e41fbd"
+   },
+   "presets": null,
+   "state": {
+    "lastDate": "2026-12-02",
+    "idx": 1,
+    "w": {
+     "TH": 0.65,
+     "B": 0.35
+    },
+    "year": "2026",
+    "quota": 0,
+    "pending": null,
+    "hyst": {
+     "prev": "NEUTRAL",
+     "cand": null,
+     "cc": 0
+    }
+   },
+   "days": [
+    [
+     "2026-12-02",
+     1
+    ]
+   ],
+   "signals": [
+    {
+     "d": "2026-12-02",
+     "regime": "NEUTRAL",
+     "action": "START",
+     "target": "TH65:B35",
+     "preset": "TH100",
+     "diff": null
+    }
+   ],
+   "switches": [
+    {
+     "sig": "2026-12-02",
+     "exec": "2026-12-02",
+     "from": null,
+     "to": "TH65:B35",
+     "start": true
+    }
+   ]
+  },
+  "v31_hyst_th50": {
+   "label": "V31 รอยืนยัน + TH≤50",
+   "kind": "v29",
+   "rule": "hyst",
+   "note": "โค้ดเดียวกัน แต่คิดสลับเฉพาะตอน regime เปลี่ยนและคงอยู่ 10 วันทำการ · preset เพดาน TH 50%",
+   "frozen": {
+    "file": "V31_6d7a19f2.html",
+    "sha256": "6d7a19f206ba5490aeb4f789ff1f4b0ad1d205b8055d68edda74a69641e41fbd"
+   },
+   "presets": {
+    "F100": {
+     "F": 1
+    },
+    "TH50_F50": {
+     "TH": 0.5,
+     "F": 0.5
+    },
+    "F75_G25": {
+     "F": 0.75,
+     "G": 0.25
+    },
+    "TH50_F25_G25": {
+     "TH": 0.5,
+     "F": 0.25,
+     "G": 0.25
+    },
+    "F50_TH25_G25": {
+     "F": 0.5,
+     "TH": 0.25,
+     "G": 0.25
+    }
+   },
+   "state": {
+    "lastDate": "2026-12-02",
+    "idx": 1,
+    "w": {
+     "B": 1
+    },
+    "year": "2026",
+    "quota": 0,
+    "pending": null,
+    "hyst": {
+     "prev": "NEUTRAL",
+     "cand": null,
+     "cc": 0
+    }
+   },
+   "days": [
+    [
+     "2026-12-02",
+     1
+    ]
+   ],
+   "signals": [
+    {
+     "d": "2026-12-02",
+     "regime": "NEUTRAL",
+     "action": "START",
+     "target": "B100",
+     "preset": "TH50_F50",
+     "diff": null
+    }
+   ],
+   "switches": [
+    {
+     "sig": "2026-12-02",
+     "exec": "2026-12-02",
+     "from": null,
+     "to": "B100",
+     "start": true
+    }
+   ]
+  },
+  "bh_a75": {
+   "label": "ถือ A75",
+   "kind": "bh",
+   "rule": null,
+   "note": null,
+   "frozen": null,
+   "presets": null,
+   "state": {
+    "lastDate": "2026-12-02",
+    "idx": 1,
+    "w": {
+     "A75": 1
+    },
+    "year": "2026",
+    "quota": 0,
+    "pending": null,
+    "hyst": {
+     "prev": null,
+     "cand": null,
+     "cc": 0
+    }
+   },
+   "days": [
+    [
+     "2026-12-02",
+     1
+    ]
+   ],
+   "signals": [],
+   "switches": []
+  },
+  "bh_a65": {
+   "label": "ถือ A65",
+   "kind": "bh",
+   "rule": null,
+   "note": null,
+   "frozen": null,
+   "presets": null,
+   "state": {
+    "lastDate": "2026-12-02",
+    "idx": 1,
+    "w": {
+     "A65": 1
+    },
+    "year": "2026",
+    "quota": 0,
+    "pending": null,
+    "hyst": {
+     "prev": null,
+     "cand": null,
+     "cc": 0
+    }
+   },
+   "days": [
+    [
+     "2026-12-02",
+     1
+    ]
+   ],
+   "signals": [],
+   "switches": []
+  },
+  "bh_f75g25": {
+   "label": "ถือ F75:G25",
+   "kind": "bh",
+   "rule": null,
+   "note": null,
+   "frozen": null,
+   "presets": null,
+   "state": {
+    "lastDate": "2026-12-02",
+    "idx": 1,
+    "w": {
+     "F": 0.75,
+     "G": 0.25
+    },
+    "year": "2026",
+    "quota": 0,
+    "pending": null,
+    "hyst": {
+     "prev": null,
+     "cand": null,
+     "cc": 0
+    }
+   },
+   "days": [
+    [
+     "2026-12-02",
+     1
+    ]
+   ],
+   "signals": [],
+   "switches": []
+  }
+ },
+ "updatedAt": "2026-12-06T22:23:27.038Z",
+ "navLast": "2026-12-02",
+ "fredLast": {
+  "DGS10": "2026-12-03",
+  "DFII10": "2026-12-03",
+  "T10YIE": "2026-12-04",
+  "BAMLH0A0HYM2": "2026-12-03",
+  "BAMLC0A0CM": "2026-12-03",
+  "DTWEXBGS": "2026-11-27",
+  "DCOILWTICO": "2026-12-01",
+  "DTB3": "2026-12-03",
+  "T10Y3M": "2026-12-04",
+  "WALCL": "2026-12-02",
+  "NFCI": "2026-11-27",
+  "DPSACBW027SBOG": "2026-11-25",
+  "OVXCLS": "2026-12-03"
+ },
+ "runs": [
+  {
+   "at": "2026-12-06T22:23:27.038Z",
+   "navLast": "2026-12-02",
+   "added": 5,
+   "errors": []
+  }
+ ]
+}
