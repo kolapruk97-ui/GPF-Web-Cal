@@ -1334,6 +1334,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
           </div>
           <input type="date" id="bh-sim-entry-date" lang="en" style="display:none;background:var(--bg-3);border:1px solid rgba(168,85,247,.3);color:#a855f7;padding:4px 8px;border-radius:6px;font-size:12px;font-family:var(--mono);outline:none" onchange="onBhSimEntryChange()">
           <span style="font-size:10px;color:var(--t3)" id="bh-entry-hint">Inception — ถ้าเลือกแผนนี้ตั้งแต่เงินนำส่งงวดแรก จะได้เท่าไหร่</span>
+          <span style="font-size:10px;color:var(--amber);display:none" id="bh-entry-note"></span>
         </div>
       </div>
     </div>
@@ -4848,6 +4849,27 @@ function calcPort(nav,tx,days){
   }
   return{l,v,iv};
 }
+// ★ TWR index ของพอร์ต (หักเงินนำส่งออก) — สูตรเดียวกับ calcDDSeries: r=(V−CF)/V₋₁−1
+// แหล่งความจริงเดียวของ "% ผลตอบแทนช่วงเวลา" ใช้ร่วม: Rebalance ROI (+30d/+90d) · Monthly Heatmap · P&L Annual
+// at(date) = index ณ วัน NAV ล่าสุดที่ ≤ date · null = ยังไม่เริ่มลงทุน (ให้ถือเป็น 1)
+// ret(d0,d1) = ผลตอบแทน % ระหว่าง 2 วัน
+function portTwrIndex(nav,tx){
+  const ps=calcPort(nav,tx,0);
+  const t=ps.l.map(d=>d.getTime());
+  const ix=new Array(ps.v.length).fill(null);
+  let c=null,prevV=null,prevC=0;
+  for(let j=0;j<ps.v.length;j++){
+    const v=ps.v[j];if(!(v>0))continue;
+    const cd=ps.iv[j]||0;
+    c=(c===null)?1:c*((v-(cd-prevC))/prevV);
+    ix[j]=c;prevV=v;prevC=cd;
+  }
+  const pos=(date)=>{const x=date.getTime();let lo=0,hi=t.length-1,k=-1;
+    while(lo<=hi){const m=(lo+hi)>>1;if(t[m]<=x){k=m;lo=m+1;}else hi=m-1;}return k;};
+  const at=(date)=>{const k=pos(date);return k<0?null:ix[k];};
+  const ret=(d0,d1)=>{const a=at(d0)??1,b=at(d1);return b==null?null:(b/a-1)*100;};
+  return {ps,ix,pos,at,ret};
+}
 // V29: Buy & Hold benchmark — simulate every monthly contribution (เงินนำส่ง)
 //      buying a fixed allocation (กองเดียว หรือ แผนผสม) and holding.
 //      Sim ALWAYS runs from first investment day (เงินนำส่งทุกครั้งเข้าแผน).
@@ -4859,6 +4881,29 @@ function _navOnOrBefore(rows,fund,d){
     if(rows[mid].date<=d){const x=rows[mid].funds[fund];if(x!=null)res=x;lo=mid+1;}
     else hi=mid-1;}
   return res;
+}
+// วันแรกที่ "ทุกกองในแผน" มี NAV (กองน้ำหนัก 0 ไม่นับ) · null = ไม่มีข้อมูล
+function _bhFundStart(alloc){
+  if(!alloc||!NAV_PORT||!NAV_PORT.length)return null;
+  let mx=null;
+  for(const[f,w]of Object.entries(alloc)){
+    if(!w)continue;
+    const r=NAV_PORT.find(n=>n.funds[f]!=null);
+    if(r&&(!mx||r.date>mx))mx=r.date;
+  }
+  return mx;
+}
+// ข้อความเตือนใต้ปุ่มวันที่เข้าแผน เมื่อ calcBHSeries ต้องเลื่อนจุดเริ่มของ sim ที่เลือกอยู่
+function _bhStartNoteRefresh(){
+  const note=el('bh-entry-note');if(!note)return;
+  const sim=(typeof activeSim==='function')?activeSim():null;
+  const fs=sim&&sim.alloc?_bhFundStart(sim.alloc):null;
+  const deps=(TX_PORT||[]).filter(t=>t.type==='เงินนำส่ง'&&_depositOf(t)>0).sort((a,b)=>a.date-b.date);
+  const ent=(sim&&sim.entryMode==='custom'&&sim.entry instanceof Date)?sim.entry:null;
+  if(fs&&deps.length&&fs>deps[0].date&&!(ent&&ent>=fs)){
+    note.textContent='⚠️ แผนนี้มี NAV ตั้งแต่ '+fDt(fs)+' → เริ่มจำลองวันนั้นแทน (rebalance พอร์ตทั้งก้อนเข้าแผน)';
+    note.style.display='';
+  }else{note.textContent='';note.style.display='none';}
 }
 // alloc = {fundKey: weight} — กองเดียว {F:1} หรือ แผนผสม {F:0.75,G:0.25}
 function calcBHSeries(alloc,l,entryDate){
@@ -4878,6 +4923,11 @@ function calcBHSeries(alloc,l,entryDate){
   // Cumulative deposit totals across full history (used as `invested` base — same denominator as Port)
   const depCumTotal=[];{let s=0;for(const t of deps){s+=_depositOf(t);depCumTotal.push({date:t.date,s});}}
   const _depTotalAtOrBefore=(d)=>{let s=0;for(const x of depCumTotal){if(x.date>d)break;s=x.s;}return s;};
+  // ★ กองที่ NAV เริ่มหลังเงินนำส่งงวดแรก (เช่น Shariah เริ่ม 11 ธ.ค. 68) — เดิมเงินนำส่งก่อนมี NAV
+  //   ถูกทิ้งเงียบๆ แต่ invested ยังนับ → Sim ขาดทุนปลอม −89,957฿ · แก้: เลื่อนจุดเริ่มเป็นวันที่ทุกกองมี NAV
+  //   แล้วจำลองแบบ From-Port (rebalance พอร์ตทั้งก้อนเข้าแผน ณ วันนั้น) · UI เตือนผ่าน _bhStartNoteRefresh
+  const fundStart=_bhFundStart(alloc);
+  if(fundStart&&fundStart>deps[0].date&&!(entryDate instanceof Date&&entryDate>=fundStart))entryDate=fundStart;
   // Mode: "from-port-value" when entryDate is set AFTER first deposit (simulates a full rebalance at entry, kept holding from then)
   //       Otherwise: "inception" — every deposit from day 1 goes into the chosen plan
   const useFromPort = entryDate instanceof Date && entryDate>deps[0].date;
@@ -5471,11 +5521,12 @@ function renderPortHeatmap(tx,nav){
   const body=el('port-heatmap-body');if(!body)return;
   if(!nav||nav.length<2){body.innerHTML='<div style="color:var(--t3);padding:16px">ข้อมูลไม่พอ</div>';return;}
   const txSorted=[...tx].sort((a,b)=>a.date-b.date);
+  const twr=portTwrIndex(nav,tx);   // % รายเดือน = TWR → ทบรายปีแล้วเท่ากับ P&L Annual เป๊ะ
   // Compute monthly returns map: yyyy-mm → {pnl, pct}
   const monthSet=new Set();
   for(const n of nav)monthSet.add(n.date.getFullYear()+'-'+String(n.date.getMonth()+1).padStart(2,'0'));
   const months=[...monthSet].sort();
-  const monthData={};const yearData={};
+  const monthData={};
   for(const ym of months){
     const[yr,mo]=ym.split('-').map(Number);
     const mStart=new Date(yr,mo-1,1);
@@ -5498,11 +5549,9 @@ function renderPortHeatmap(tx,nav){
     for(const[f,u]of Object.entries(holdEnd)){const nv=navEnd?.funds?.[f];if(nv&&Math.abs(u)>0.0001)eV+=u*nv;}
     if(Math.abs(sV)<0.01&&Math.abs(eV)<0.01)continue;
     const pnl=eV-sV-cashIn;
-    const base=Math.abs(sV)+Math.abs(cashIn)*0.5;
-    const pct=base>0?(pnl/base)*100:0;
+    // เดิม Modified Dietz รายเดือน → ทบแล้วไม่ตรงกับ P&L Annual · ตอนนี้ใช้ TWR index เดียวกัน
+    const pct=(navStart?twr.ret(navStart.date,navEnd.date):twr.ret(new Date(0),navEnd.date))??0;
     monthData[ym]={pnl,pct,sV,eV,cashIn};
-    if(!yearData[yr])yearData[yr]={pnl:0,base:0};
-    yearData[yr].pnl+=pnl;yearData[yr].base+=base;
   }
   // Only include years that have actual monthly data (skip empty NAV-only years)
   const allYears=[...new Set(Object.keys(monthData).map(m=>+m.split('-')[0]))].sort();
@@ -5543,7 +5592,7 @@ function renderPortHeatmap(tx,nav){
     html+='</tr>';
   }
   html+='</tbody></table></div>';
-  html+='<div style="font-size:10px;color:var(--t3);margin-top:8px">* % คำนวณ Modified Dietz: PnL ÷ (ต้นเดือน + เงินไหลเข้า×0.5) · สี: เขียวเข้ม=บวกมาก แดงเข้ม=ลบมาก</div>';
+  html+='<div style="font-size:10px;color:var(--t3);margin-top:8px">* % = ผลตอบแทนแบบ TWR (ไม่รวมเงินนำส่ง — ฐานเดียวกับ Max DD) · รวม = ทบรายเดือน = ตาราง P&L Annual · สี: เขียวเข้ม=บวกมาก แดงเข้ม=ลบมาก</div>';
   body.innerHTML=html;
 }
 // Rebalance Decision ROI: track each rebalance and compute its outcome
@@ -5578,13 +5627,24 @@ function renderRebalROI(tx,nav){
     return{val:v,date:n.date};
   };
   const lnDate=nav[nav.length-1].date;
+  // TWR index ของพอร์ต (หักเงินนำส่งออก) — สูตรเดียวกับ calcDDSeries · ใช้คิด +30d/+90d
+  // เดิมใช้ (มูลค่า+Nวัน − มูลค่าวันสลับ)/มูลค่าวันสลับ → รวมเงินนำส่งเข้าไปด้วย (A75→A65 ขึ้น +115%)
+  const twr=portTwrIndex(nav,tx);
+  const half=0.5*864e5;
+  // ผลตอบแทน N วันหลังสลับ · ยังไม่ครบ N วัน (เลยวัน NAV ล่าสุด) → null แสดง "-"
+  const retAfter=(d0,n)=>{
+    const target=new Date(d0.getTime()+n*864e5);
+    if(target>lnDate)return null;
+    return twr.ret(new Date(d0.getTime()+half),new Date(target.getTime()+half));
+  };
   const rows=events.map((ev,idx)=>{
     const start=portValAt(ev.date);
     const next=events[idx+1];
-    const endDate=next?new Date(next.date.getTime()-864e5):lnDate;
+    // ช่วงจบ "ที่วันสลับครั้งถัดไป" (มูลค่าก่อน=หลังสลับ เพราะ Major Change preserve total value)
+    // เดิมจบที่ next−1 วัน → PnL วันสลับไม่อยู่ในแถวไหนเลย (หายไป 3,274฿ ณ 2 ธ.ค. 69)
+    // หลังแก้: Σ PnL ทุกแถว + ช่วงก่อนสลับครั้งแรก = กำไรรวมของพอร์ต
+    const endDate=next?next.date:lnDate;
     const end=portValAt(endDate);
-    const d30=portValAt(new Date(ev.date.getTime()+30*864e5));
-    const d90=portValAt(new Date(ev.date.getTime()+90*864e5));
     // Cash flow during event period (deposits)
     const cashFlow=txSorted.filter(t=>t.date>ev.date&&t.date<=endDate&&t.type==='เงินนำส่ง').reduce((s,t)=>s+_depositOf(t),0);
     const sV=start?.val||0,eV=end?.val||0;
@@ -5592,9 +5652,9 @@ function renderRebalROI(tx,nav){
     const days=Math.round((endDate-ev.date)/864e5);
     const base=Math.abs(sV)+Math.abs(cashFlow)*0.5;
     const pct=base>0?(pnl/base)*100:0;
-    // 30d and 90d returns (no cash flow adjustment for simplicity)
-    const ret30=(d30&&sV>0)?((d30.val-sV)/sV*100):null;
-    const ret90=(d90&&sV>0)?((d90.val-sV)/sV*100):null;
+    // ผลตอบแทนพอร์ต 30/90 วันหลังสลับ (TWR — ไม่รวมเงินนำส่ง)
+    const ret30=retAfter(ev.date,30);
+    const ret90=retAfter(ev.date,90);
     return{date:ev.date,from:ev.from,to:ev.to,startVal:sV,endVal:eV,cashFlow,days,pnl,pct,ret30,ret90,isCurrent:!next};
   });
   // Stats
@@ -5642,7 +5702,7 @@ function renderRebalROI(tx,nav){
       +'</tr>';
   }
   html+='</tbody></table>';
-  html+='<div style="font-size:10px;color:var(--t3);margin-top:8px">* PnL คำนวณจาก endVal − startVal − cashFlow ในช่วง · % ระยะใช้ Modified Dietz · Decision: rebalance ที่จบด้วย PnL บวก</div>';
+  html+='<div style="font-size:10px;color:var(--t3);margin-top:8px">* PnL = มูลค่าวันสลับครั้งถัดไป − มูลค่าวันสลับ − เงินนำส่งในช่วง (ช่วงต่อกันพอดี ไม่มีวันตกหล่น) · % ระยะใช้ Modified Dietz · +30d/+90d = ผลตอบแทนพอร์ต (TWR ไม่รวมเงินนำส่ง) นับจากวันสลับ · \"-\" = ยังไม่ครบ · Decision: rebalance ที่จบด้วย PnL บวก</div>';
   body.innerHTML=html;
 }
 function renderNavTbl(nav,hold){
@@ -6135,6 +6195,7 @@ function _bhSimSumRefresh(){
   if(sum){sum.textContent=total.toFixed(0)+'%';sum.style.color=Math.abs(total-100)<0.01?'var(--green)':total>100?'var(--red)':'var(--t2)';}
 }
 function _renderBHCharts(){
+  _bhStartNoteRefresh();
   destroyChart('port');destroyChart('dd');
   renderPortChart(curPeriod);
   if(el('fs-overlay')?.classList.contains('show')&&typeof fsCurrentKey!=='undefined'&&fsCurrentKey==='port')renderFsChart('port');
@@ -6212,6 +6273,7 @@ function _restoreActiveSimUI(){
   // Apply theme (header, panels, labels, DIY dropdowns, entry buttons)
   _applyBhSimTheme(bhSimActive);
   _bhSimSumRefresh();
+  _bhStartNoteRefresh();
 }
 // Toggle between "วันแรก" (first TX day) and "เลือกวันที่" (user-picked date) — per active sim
 function setBhEntryMode(mode){
@@ -6280,6 +6342,7 @@ function switchBhSim(idx){
   // Apply theme (header, panels, labels, DIY dropdowns, clear button, entry buttons, date input)
   _applyBhSimTheme(idx);
   _bhSimSumRefresh();
+  _bhStartNoteRefresh();
   _saveBhSims();
 }
 // Compute BH result for one sim — value/invested/dd/lbl (returns null if sim has no alloc)
@@ -6733,6 +6796,9 @@ function renderYearlySummary(nav,tx){
   const box=el('yearly-summary');if(!box)return;
   if(!nav||nav.length<2||!tx||tx.length<1){box.innerHTML='<div style="color:var(--t3);font-size:12px;padding:10px">ข้อมูลไม่พอ</div>';return;}
   const _depAll=calcDeposits(tx);   // เงินนำส่งสะสม — ใช้หัก CF ตอนคิด DD รายปี
+  // มูลค่ารายวัน + TWR index คำนวณครั้งเดียว (เดิมเรียก calcHold ทุกวัน → O(วัน×tx) + console.warn ~2,000 บรรทัด)
+  const twr=portTwrIndex(nav,tx);
+  const _valOn=(d)=>{const k=twr.pos(d);return (k>=0&&twr.ps.l[k].getTime()===d.getTime())?twr.ps.v[k]:0;};
   // Group by year
   const years=new Map();
   const allYears=[...new Set(nav.map(n=>n.date.getFullYear()))].sort();
@@ -6766,19 +6832,17 @@ function renderYearlySummary(nav,tx){
     // Skip years with no activity
     if(endVal===0&&startVal===0&&deposits===0) return;
     // DD within year — TWR (หักเงินนำส่ง) ฐานเดียวกับการ์ด/กราฟ
-    const _yrVals=yrNav.map(n=>{
-      const h=calcHold(tx.filter(t=>t.date<=n.date));
-      let val=0;for(const[f,u]of Object.entries(h)){const nv=n?.funds[f];if(nv)val+=u*nv;}
-      return val;
-    });
+    const _yrVals=yrNav.map(n=>_valOn(n.date));
     const _yrDep=yrNav.map(n=>_depAll.at(n.date));
     let maxDD=0;
     for(const d of calcDDSeries(_yrVals,_yrDep))if(d!=null&&d<maxDD)maxDD=d;
     const pnl=endVal-startVal-deposits;
-    // Modified Dietz: PnL / (startVal + deposits * 0.5)
-    const base=startVal+deposits*0.5;
-    const pct=base>0?(pnl/base)*100:0;
-    years.set(yr,{startVal,endVal,deposits,pnl,pct,maxDD,rebalCount,days:yrNav.length});
+    // % = TWR จากสิ้นปีก่อน → สิ้นปีนี้ (เดิม Modified Dietz รายปี: 2026 ได้ +1.07% ขณะที่ TWR +4.45%
+    // เพราะเงินนำส่งทั้งปีใหญ่กว่ามูลค่าต้นปีมาก สมมติ "เงินเข้ากลางปี" จึงคลาด)
+    const pct=twr.ret(yrStart.date,yrEnd.date)??0;
+    // วันทำการ = เฉพาะวันที่มีเงินลงทุนอยู่ (เดิมนับทั้งปี → 2024 ขึ้น 244 ทั้งที่เริ่ม 28 ต.ค.)
+    const days=_yrVals.filter(v=>v>0).length;
+    years.set(yr,{startVal,endVal,deposits,pnl,pct,maxDD,rebalCount,days});
     // Track for next iteration's chained startVal
     prevEndVal=endVal;prevEndNav=yrEnd;
   });
@@ -6840,7 +6904,7 @@ function renderYearlySummary(nav,tx){
     +'<td style="padding:8px 6px;text-align:center">'+totRebal+'</td>'
     +'<td style="padding:8px 6px"></td></tr>';
   html+='</tbody></table>';
-  html+='<div style="font-size:10px;color:var(--t3);margin-top:8px;font-family:var(--mono)">* รายปี: Modified Dietz กำไร÷(ต้นปี+เงินเข้า×0.5) · รวม: กำไร÷ต้นทุนรวม (เทียบต้นทุนรวม)</div>';
+  html+='<div style="font-size:10px;color:var(--t3);margin-top:8px;font-family:var(--mono)">* รายปี: ผลตอบแทนแบบ TWR (ไม่รวมเงินนำส่ง — ฐานเดียวกับ Max DD และ Monthly Heatmap) · รวม: กำไร÷ต้นทุนรวม (เทียบต้นทุนรวม)</div>';
   box.innerHTML=html;
 }
 
@@ -7185,6 +7249,25 @@ function renderFsChart(chartKey){
 // "date" can be YYYY-MM-DD or null (for releases without tracked date)
 const CHANGELOG_DATA = {
   port: [
+    {date:'2026-12-06 · v30', groups:[
+      {title:'★ Rebalance ROI: PnL วันสลับหาย + คอลัมน์ +30d/+90d รวมเงินนำส่ง', items:[
+        '<b>★ PnL หาย 3,274฿ (37% ของกำไรรวม ณ 2 ธ.ค. 69):</b> แต่ละแถวจบที่ <i>วันก่อนสลับครั้งถัดไป 1 วัน</i> แต่แถวถัดไปเริ่มที่วันสลับ → การเคลื่อนไหวของวันสลับไม่อยู่ในแถวไหนเลย · Σ PnL ทุกแถว 5,442 ขณะที่กำไรจริง 8,816',
+        '<b>แก้:</b> ช่วงจบที่วันสลับครั้งถัดไปพอดี (Major Change preserve total value → มูลค่าก่อน=หลังสลับ) · verify: Σ PnL ทุกแถว 8,708.14 + ช่วงก่อนสลับครั้งแรก 108.10 = <b>8,816.24 = กำไรรวมของพอร์ตเป๊ะ</b> · Win rate 7/15 → <b>9/15</b> · Realized +3,298 → <b>+6,564</b> · บางแถวกลับเครื่องหมาย (10 ก.ค. 69 −1,395 → +309)',
+        '<b>★ +30d/+90d เดิมไม่หักเงินนำส่ง</b> → แถว A75→A65 ขึ้น <b>+115%</b> (เกือบทั้งหมดคือเงินที่ใส่เพิ่ม) · และวันเป้าหมายที่ยังมาไม่ถึงถูก clip เป็นวัน NAV ล่าสุด → แถวปัจจุบันขึ้น +5.79% ทั้ง 2 ช่อง',
+        '<b>แก้:</b> ใช้ TWR index ของพอร์ต (สูตรเดียวกับ <code>calcDDSeries</code>) จาก <code>calcPort()</code> · ยังไม่ครบ N วัน → แสดง <code>-</code>',
+        '<b>เรื่องเดียวกันที่ user แก้ในชีต:</b> ป้ายแผนแถว เปลี่ยนแผนออก 9 ม.ค. 69 / 10 พ.ย. 68 เคยเป็นชื่อแผนใหม่ → FROM แสดง X→X · แก้ในชีตแล้ว (FROM ทั้ง 16 แถว = TO ของแถวก่อนหน้า)'
+      ]},
+      {title:'★ % ผลตอบแทนรายปี/รายเดือน ใช้ TWR ตัวเดียวกันหมด', items:[
+        '<b>อาการ:</b> ผลตอบแทนปี 2026 มี 3 ตัวเลข — P&amp;L Annual <b>+1.07%</b> · Monthly Heatmap (รวม) +4.56% · TWR จริง <b>+4.45%</b> · ปี 2025: 12.72% / 8.96% / 9.36%',
+        '<b>สาเหตุ:</b> P&amp;L Annual ใช้ Modified Dietz รายปี (สมมติเงินเข้ากลางปี) ซึ่งคลาดมากเมื่อเงินนำส่งทั้งปีใหญ่กว่ามูลค่าต้นปี · Heatmap ใช้ Modified Dietz รายเดือนแล้วทบ = อีกนิยามหนึ่ง',
+        '<b>แก้:</b> เพิ่ม <code>portTwrIndex(nav,tx)</code> = แหล่งความจริงเดียวของ % ผลตอบแทนช่วงเวลา (สูตรเดียวกับ <code>calcDDSeries</code>) · ใช้ร่วม 3 ที่: P&amp;L Annual · Monthly Heatmap · Rebalance ROI (+30d/+90d) → ทบรายเดือนใน Heatmap = รายปีใน P&amp;L Annual เป๊ะ · กำไร/ขาดทุน (฿) ไม่เปลี่ยน',
+        '<b>พ่วง:</b> คอลัมน์ วันทำการ ปี 2024 เคยขึ้น 244 (นับทั้งปี) → นับเฉพาะวันที่มีเงินลงทุน · DD รายปีเลิกเรียก <code>calcHold</code> ทุกวัน (เคยพ่น console.warn ~2,000 บรรทัดต่อการโหลด)'
+      ]},
+      {title:'★ Portfolio Sim: แผนที่ NAV เริ่มทีหลัง (Shariah) ขาดทุนปลอม −89,957฿', items:[
+        '<b>สาเหตุ:</b> NAV Shariah เริ่ม 11 ธ.ค. 68 แต่เงินนำส่งงวดแรก 28 ต.ค. 67 · <code>calcBHSeries</code> หา NAV ไม่เจอ → <b>ทิ้งเงินนำส่งงวดนั้นเงียบๆ</b> แต่ invested ยังนับ → มูลค่า Sim 102,946 เทียบต้นทุน 192,903',
+        '<b>แก้:</b> ถ้ากองในแผนมี NAV เริ่มหลังเงินนำส่งงวดแรก → เลื่อนจุดเริ่มเป็นวันที่ทุกกองมี NAV แล้วจำลองแบบ From-Port (rebalance พอร์ตทั้งก้อนเข้าแผน ณ วันนั้น) · ขึ้นข้อความเตือนสีส้มใต้ปุ่ม วันที่เข้าแผน (<code>_bhFundStart</code> / <code>_bhStartNoteRefresh</code>) · แผนอื่นทุกแผนไม่กระทบ (NAV เริ่มก่อน 28 ต.ค. 67 หมด)'
+      ]}
+    ]},
     {date:'2026-09-25 · v30', groups:[
       {title:'★ ลบ API key ของ FRED ที่หลุดอยู่บนเว็บ public', items:[
         '<b>★ <code>const FRED_KEY</code> เป็น API key จริง</b> (ตัวเดียวกับใน <code>.env</code>) ฝังอยู่ในไฟล์ที่ deploy ขึ้น GitHub Pages — ใครเปิด view-source ก็เห็น · <b>และไม่มีโค้ดไหนใช้มันเลย</b> ตั้งแต่เปลี่ยนไปดึง FRED ผ่านแท็บ IMPORTDATA ในชีต · ลบทิ้ง',
