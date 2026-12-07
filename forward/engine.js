@@ -81,7 +81,11 @@ async function loadFred() {
   }
   for (const id of FRED_IDS) {
     try {
-      const t = await getText('https://fred.stlouisfed.org/graph/fredgraph.csv?id=' + id);
+      let t;
+      for (let k = 1; ; k++) {   // ลองใหม่ 3 ครั้ง (fredgraph ล่มชั่วคราวบ่อย)
+        try { t = await getText('https://fred.stlouisfed.org/graph/fredgraph.csv?id=' + id); break; }
+        catch (e) { if (k >= 3) throw e; await new Promise(r => setTimeout(r, 3000 * k)); }
+      }
       const pts = [];
       for (const l of t.replace(/\r/g, '').split('\n').slice(1)) {
         const [d, v] = l.split(','); const x = parseFloat(v);
@@ -93,16 +97,37 @@ async function loadFred() {
   return out;
 }
 
+// ★ ด่านข้อมูล FRED: series ที่ detectRegimeV29 ใช้ตัดสิน regime ต้องมีครบและไม่เก่าเกิน
+//   ไม่มีด่านนี้ = fredgraph ล่มวันไหน แอปคืน NEUTRAL เงียบๆ แล้ว log (append-only) บันทึกสัญญาณผิดถาวร
+//   ไม่ผ่าน → หยุดทั้งรอบ ไม่เขียน log (exit 1 ให้ Actions ขึ้นแดง) แล้วรอบหน้าลองใหม่
+const FRED_REQUIRED = ['DGS10', 'BAMLH0A0HYM2', 'DTWEXBGS', 'WALCL', 'DFII10'];
+const FRED_MAX_LAG_DAYS = 14;   // DTWEXBGS/WALCL ออกรายสัปดาห์ → ช้ากว่า NAV ได้ ~1 สัปดาห์
+function checkFred(fred, navDate) {
+  const bad = [];
+  const lim = new Date(navDate + 'T00:00:00Z').getTime() - FRED_MAX_LAG_DAYS * 864e5;
+  for (const id of FRED_REQUIRED) {
+    const p = fred[id];
+    if (!p || p.length < 61) { bad.push(id + ' ไม่มีข้อมูล/น้อยเกิน (' + (p ? p.length : 0) + ' จุด)'); continue; }
+    const last = p[p.length - 1].date;
+    if (new Date(last + 'T00:00:00Z').getTime() < lim) bad.push(id + ' ล่าสุด ' + last + ' เก่ากว่า NAV ' + navDate + ' เกิน ' + FRED_MAX_LAG_DAYS + ' วัน');
+  }
+  return bad;
+}
+
 // ---------------- helpers ----------------
 const r6 = x => Math.round(x * 1e6) / 1e6;
 const lbl = w => Object.entries(w).filter(([, x]) => x > 0.004).sort((a, b) => b[1] - a[1])
   .map(([k, x]) => (k === 'Money_Market' ? 'MM' : k === 'Global_Bond' ? 'GB' : k === 'Base_Plan' ? 'BP' : k) + Math.round(x * 100)).join(':');
 const maxDiff = (a, b) => { let m = 0; for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) m = Math.max(m, Math.abs((a[k] || 0) - (b[k] || 0))); return m; };
-function drift(w, rowPrev, row) {
+// NAV ล่าสุดที่มีจริงของกอง f ณ แถว i หรือก่อนหน้า (ช่องว่าง/0 = ยังไม่มีค่า → ย้อนหา)
+function navAt(M, f, i) { for (let k = i; k >= 0; k--) { const v = M[k] && M[k][f]; if (v > 0) return v; } return null; }
+// ★ เดิมใช้ค่าของแถวก่อนหน้าตรงๆ → ถ้า NAV หายวันเดียว ผลตอบแทน 2 วันหายทั้งคู่ (A75 คลาด 1.15 จุด)
+//   ตอนนี้เทียบ NAV ล่าสุดที่มีจริง ณ วันก่อน กับ ณ วันนี้ → ช่องว่างแค่เลื่อนผลไปวันที่มีค่า ไม่หาย
+function drift(w, M, iPrev, i) {
   let g = 0; const nw = {};
   for (const [f, x] of Object.entries(w)) {
-    const p = rowPrev[f], c = row[f];
-    const r = p > 0 && c > 0 ? c / p : 1;       // ไม่มี NAV วันนั้น = ถือว่าไม่ขยับ (ffill)
+    const p = navAt(M, f, iPrev), c = navAt(M, f, i);
+    const r = p > 0 && c > 0 ? c / p : 1;
     nw[f] = x * r; g += x * r;
   }
   for (const f in nw) nw[f] /= g;
@@ -112,16 +137,20 @@ function drift(w, rowPrev, row) {
 // ---------------- line drivers ----------------
 const appCache = {};
 function app(file) {
-  if (!appCache[file]) appCache[file] = loadFrozenApp(path.join(ROOT, 'frozen', file), NOW);
+  if (!appCache[file]) {
+    const A = loadFrozenApp(path.join(ROOT, 'frozen', file), NOW);
+    // จำ preset ต้นฉบับตั้งแต่โหลด — สายที่เปลี่ยน preset ใช้แอปชุดเดียวกัน (เดิมจำทีหลัง → ถ้าสาย preset แก้ก่อนจะจำค่าที่ถูกแก้)
+    try { A._presetsOrig = A.run('typeof EQUITY_PRESETS==="object"?JSON.stringify(EQUITY_PRESETS):null'); } catch (_) { A._presetsOrig = null; }
+    appCache[file] = A;
+  }
   return appCache[file];
 }
 
 // V29/V30/V31 family — เรียก computeSignalV29 + makeDecisionV29 ของแอปตรงๆ
 function signalV29(line, NAV, i, fred, w, quotaUsed) {
   const A = app(line.frozen);
-  if (line.presets) A.run('(()=>{for(const k of Object.keys(EQUITY_PRESETS))delete EQUITY_PRESETS[k];Object.assign(EQUITY_PRESETS,' + JSON.stringify(line.presets) + ');})()');
-  else if (!A._presetsOrig) A._presetsOrig = A.run('JSON.stringify(EQUITY_PRESETS)');
-  if (!line.presets && A._presetsOrig) A.run('(()=>{for(const k of Object.keys(EQUITY_PRESETS))delete EQUITY_PRESETS[k];Object.assign(EQUITY_PRESETS,' + A._presetsOrig + ');})()');
+  const P = line.presets ? JSON.stringify(line.presets) : A._presetsOrig;   // ตั้งทุกครั้ง ไม่พึ่งลำดับสาย
+  A.run('(()=>{for(const k of Object.keys(EQUITY_PRESETS))delete EQUITY_PRESETS[k];Object.assign(EQUITY_PRESETS,' + P + ');})()');
   A.ctx.__in = { nav: NAV.navMatrix.slice(0, i + 1), dates: NAV.dates.slice(0, i + 1), plans: NAV.plans, fred, w, q: quotaUsed };
   // grid ของแอป = % จำนวนเต็มจาก holdings (allocToIntPct) — เหมือน applyAutoSync
   return A.run(`(()=>{const I=__in;const ip=allocToIntPct(I.w);const grid={};for(const[k,v]of Object.entries(ip))if(v>0)grid[k]=v/100;
@@ -144,6 +173,10 @@ async function main() {
   if (!log) log = { schema: 1, start: START, created: new Date().toISOString(), lines: {} };
   const fredLast = {}; for (const [k, v] of Object.entries(fred)) fredLast[k] = v.length ? v[v.length - 1].date : null;
   const lastNav = NAV.dates[NAV.dates.length - 1];
+  const fredBad = checkFred(fred, lastNav);
+  if (fredBad.length && !args.includes('--allow-bad-fred')) {
+    throw new Error('ข้อมูล FRED ไม่พร้อม — ไม่บันทึกรอบนี้ (log ไม่ถูกแตะ):\n  ' + fredBad.join('\n  '));
+  }
   let added = 0;
   const errors = [];
 
@@ -177,8 +210,9 @@ async function main() {
           added++; continue;
         }
         // 1) ราคาเปลี่ยน
-        const prevRow = NAV.navMatrix[NAV.dates.indexOf(st.lastDate)];
-        const dr = drift(st.w, prevRow, row);
+        const iPrev = NAV.dates.indexOf(st.lastDate);
+        if (iPrev < 0) throw new Error('วันล่าสุดใน log (' + st.lastDate + ') ไม่อยู่ในชีต NAV แล้ว');
+        const dr = drift(st.w, NAV.navMatrix, iPrev, i);
         st.w = dr.w; st.idx = r6(st.idx * dr.g);
         if (d.slice(0, 4) !== st.year) { st.year = d.slice(0, 4); st.quota = 0; }
         // 2) สลับที่ค้างอยู่ (T+2)
@@ -231,4 +265,4 @@ function A_setNav(A, csv) {
 }
 
 if (require.main === module) main().catch(e => { console.error('forward engine ล้มเหลว:', e.stack || e.message); process.exit(1); });
-module.exports = { main, LINES, START };
+module.exports = { main, LINES, START, checkFred, navAt, drift, signalV29, app };

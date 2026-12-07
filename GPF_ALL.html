@@ -7141,6 +7141,8 @@ function crisisReplay(nav,alloc,ev,V0,monthly){
   const fs=Object.keys(alloc).filter(f=>alloc[f]>0);
   const s=nav[ev.start];if(!fs.every(f=>s.funds[f]>0))return null;
   const u={};for(const f of fs)u[f]=V0*alloc[f]/s.funds[f];
+  // ★ จุดขาดทุนสูงสุดหาเฉพาะในช่วงเหตุการณ์ (start→end) · หลังจากนั้นหาแค่วันฟื้น
+  //   เดิมหาไปจนสุดข้อมูล → แถว "ต.ค. 2023" ของ TH ไปเอาขาดทุนของวิกฤต ส.ค. 2024 มานับ
   let paid=V0,worst=0,worstAt=ev.start,paidAtWorst=V0,rec=null,k=0,lastI=ev.start;
   for(let i=ev.start+1;i<nav.length;i++){
     const row=nav[i].funds;if(!fs.every(f=>row[f]>0))continue;
@@ -7148,8 +7150,13 @@ function crisisReplay(nav,alloc,ev,V0,monthly){
     if(monthly>0&&k%21===0){for(const f of fs)u[f]+=monthly*alloc[f]/row[f];paid+=monthly;}
     let v=0;for(const f of fs)v+=u[f]*row[f];
     const gap=v-paid;lastI=i;
-    if(gap<worst){worst=gap;worstAt=i;paidAtWorst=paid;rec=null;}
-    if(worst<0&&rec==null&&i>worstAt&&gap>=0){rec=i;if(i>ev.end)break;}
+    if(i<=ev.end){
+      if(gap<worst){worst=gap;worstAt=i;paidAtWorst=paid;rec=null;}
+      else if(worst<0&&rec==null&&gap>=0)rec=i;   // ฟื้นก่อนจบช่วง (ถ้าลงลึกกว่าเดิมอีกจะรีเซ็ต)
+      continue;
+    }
+    if(worst>=0||rec!=null)break;            // ไม่เคยต่ำกว่าเงินที่ใส่ / ฟื้นไปแล้ว
+    if(gap>=0){rec=i;break;}                 // ฟื้น = มูลค่ากลับมา ≥ เงินที่ใส่ไป
   }
   const months=d=>d/21;
   return{worst,worstPct:worst/paidAtWorst*100,worstAt,months:rec!=null?months(rec-ev.start):null,monthsToBottom:months(worstAt-ev.start),
@@ -7177,7 +7184,7 @@ function renderCrisis(){
     const rec=r.recover!=null?'ฟื้น '+Math.round(r.recDays/21*10)/10+' ด.':'ยังไม่ฟื้น';
     return '<td style="padding:5px;text-align:right;color:'+c+'" title="ผล ณ จุดต่ำสุดของเหตุการณ์: '+(r.toTrough!=null?fmtS(r.toTrough)+'%':'-')+' · '+rec+'">'+fmt(r.dd,1)+'%<div style="font-size:9px;color:var(--t3)">'+rec+'</div></td>';};
   let h='<div class="nav-sec-head">🌪️ วิกฤตในอดีต — ตรวจจับอัตโนมัติจาก NAV ทุกกอง ('+events.length+' เหตุการณ์)</div><div class="ccrd">'
-    +'<div style="font-size:11px;color:var(--t2);margin-bottom:8px;line-height:1.6">เกณฑ์ = กองร่วงจากจุดสูงสุด ≥ ความผันผวนรายปีของกองนั้น (ขั้นต่ำ 2% สูงสุด 20%) · จุดต่ำสุดห่างกันไม่เกิน ~6 เดือน = เหตุการณ์เดียว · ช่อง = DD สูงสุดของแผนนั้นในช่วงเหตุการณ์ (ถือไม่ rebalance) · <b>"ไม่มีข้อมูล" = กองยังไม่เปิด ไม่ได้แปลว่าไม่ตก</b></div>'
+    +'<div style="font-size:11px;color:var(--t2);margin-bottom:8px;line-height:1.6">เกณฑ์ = กองร่วงจากจุดสูงสุด ≥ ความผันผวนรายปีของกองนั้น (ขั้นต่ำ 2% สูงสุด 20%) · จุดต่ำสุดห่างกันไม่เกิน ~6 เดือน = เหตุการณ์เดียว · ช่อง = DD สูงสุดของแผนนั้นในช่วงเหตุการณ์ (ถือไม่ rebalance) · <b>ฟื้น = นับจากจุดต่ำสุด</b> จนกลับถึงจุดสูงสุดเดิม · <b>"ไม่มีข้อมูล" = กองยังไม่เปิด ไม่ได้แปลว่าไม่ตก</b></div>'
     +'<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:11px;font-family:var(--mono);min-width:900px;width:100%"><thead><tr style="color:var(--t2);border-bottom:1px solid var(--b2)"><th style="padding:5px;text-align:left">เหตุการณ์</th><th style="padding:5px;text-align:left">ช่วง</th><th style="padding:5px;text-align:left">กองที่เข้าเกณฑ์</th>'
     +plans.map(p=>'<th style="padding:5px;text-align:right">'+esc(p[0])+'</th>').join('')+'</tr></thead><tbody>';
   for(const ev of evs){
@@ -7193,7 +7200,7 @@ function renderCrisis(){
   if(cur){
     const mixes=[['พอร์ตปัจจุบัน',cur.w],['A65',{A65:1}],['A75',{A75:1}],['F75:G25',{F:.75,G:.25}]];
     h+='<div style="margin-top:14px;font-size:12px;font-weight:700;color:var(--text)">ถ้าเหตุการณ์แบบนี้เกิดกับพอร์ตวันนี้ (฿'+fmt(cur.V0,0)+' + นำส่ง ~฿'+fmt(cur.monthly,0)+'/เดือน)</div>'
-      +'<div style="font-size:10px;color:var(--t3);margin:2px 0 6px">ช่อง = ขาดทุนสูงสุดเทียบเงินที่ใส่ไปทั้งหมด (บาท) · ฟื้น = กี่เดือนกว่ามูลค่าจะกลับมา ≥ เงินที่ใส่ไป (เงินนำส่งช่วยเร่ง) · เริ่มนับจากจุดสูงสุดก่อนเหตุการณ์</div>'
+      +'<div style="font-size:10px;color:var(--t3);margin:2px 0 6px">ช่อง = ขาดทุนสูงสุดเทียบเงินที่ใส่ไปทั้งหมด (บาท) · <b>ฟื้น = นับจากจุดสูงสุดก่อนเหตุการณ์</b> (ไม่ใช่จากจุดต่ำสุดแบบตารางบน) จนมูลค่ากลับมา ≥ เงินที่ใส่ไป (เงินนำส่งช่วยเร่ง) · ขาดทุนสูงสุดนับเฉพาะช่วงของเหตุการณ์นั้น</div>'
       +'<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:11px;font-family:var(--mono);min-width:620px;width:100%"><thead><tr style="color:var(--t2);border-bottom:1px solid var(--b2)"><th style="padding:5px;text-align:left">เหตุการณ์</th>'+mixes.map(m=>'<th style="padding:5px;text-align:right">'+esc(m[0])+'</th>').join('')+'</tr></thead><tbody>';
     for(const ev of evs){
       h+='<tr style="border-bottom:1px solid var(--b1)"><td style="padding:5px;color:var(--gold)">'+esc(_evName(nav,ev))+'</td>';
@@ -7248,8 +7255,9 @@ function bootIdx(n,len,rnd,block){
 /** series: {name:[r รายเดือน]} (ความยาวเท่ากัน ไม่มี null) → percentile ของมูลค่าปลายทาง/รายเดือน, P(ขาดทุน), DD, P(A>B) */
 function mcSimulate(series,opt){
   const o=Object.assign({months:60,paths:MC_PATHS,V0:100000,monthly:0,block:MC_BLOCK,seed:MC_SEED,haircut:0},opt||{});
-  const names=Object.keys(series);const n=series[names[0]].length;
-  const adj={};for(const k of names){const m=series[k].reduce((a,b)=>a+b,0)/n;adj[k]=series[k].map(x=>x-o.haircut*m);}
+  const names=Object.keys(series);if(!names.length)throw new Error('เลือกอย่างน้อย 1 แผน');const n=series[names[0]].length;
+  // แบบระวัง = ลดค่าเฉลี่ยที่เป็นบวกลงครึ่ง · ค่าเฉลี่ยติดลบไม่แตะ (เดิมหักค่าลบ = บวกเพิ่ม → "แบบระวัง" กลับมองดีกว่า)
+  const adj={};for(const k of names){const m=series[k].reduce((a,b)=>a+b,0)/n;const cut=o.haircut*Math.max(0,m);adj[k]=series[k].map(x=>x-cut);}
   const rnd=_rng(o.seed);
   const fin={},dd={},band={};for(const k of names){fin[k]=new Float64Array(o.paths);dd[k]=new Float64Array(o.paths);}
   // เก็บเส้นทางรายเดือนเฉพาะแผนแรก (ใช้วาดกรวย) — แผนอื่นใช้แค่ค่าปลายทาง/DD ประหยัดหน่วยความจำ+เวลา
@@ -7283,7 +7291,7 @@ function mcCalibrate(r,opt){
   const o=Object.assign({h:12,minHist:36,sims:MC_CAL_SIMS,block:MC_BLOCK,seed:MC_SEED,haircut:0},opt||{});
   const x=r.filter(v=>v!=null);let in90=0,in50=0,below=0,n=0;const rnd=_rng(o.seed);
   for(let t=o.minHist;t+o.h<=x.length;t++){
-    const hist=x.slice(0,t);const m=hist.reduce((a,b)=>a+b,0)/t;const adj=hist.map(v=>v-o.haircut*m);
+    const hist=x.slice(0,t);const m=hist.reduce((a,b)=>a+b,0)/t;const cut=o.haircut*Math.max(0,m);const adj=hist.map(v=>v-cut);
     const sims=new Float64Array(o.sims);
     for(let s=0;s<o.sims;s++){const ix=bootIdx(t,o.h,rnd,o.block);let g=1;for(const j of ix)g*=1+adj[j];sims[s]=g;}
     sims.sort();const q=p=>sims[Math.round((o.sims-1)*p)];
@@ -7312,7 +7320,8 @@ async function runMC(){
   await new Promise(r=>setTimeout(r,20));
   try{
     const b=_mcBuild();
-    if(b.used.length<24){MC_RESULT={err:'แผนที่เลือกมีข้อมูลร่วมกันแค่ '+b.used.length+' เดือน (ต้อง ≥ 24) — เอาแผนที่เพิ่งเปิดออก'};}
+    if(!Object.keys(b.series).length){MC_RESULT={err:MC_SEL.length?'แผนที่เลือกยังไม่มีข้อมูล (พอร์ตปัจจุบันต้องโหลดชีต Transaction ก่อน)':'เลือกอย่างน้อย 1 แผน'};}
+    else if(b.used.length<24){MC_RESULT={err:'แผนที่เลือกมีข้อมูลร่วมกันแค่ '+b.used.length+' เดือน (ต้อง ≥ 24) — เอาแผนที่เพิ่งเปิดออก'};}
     else{
       const V0=b.cur?b.cur.V0:100000,monthly=b.cur?b.cur.monthly:0;
       const common={months:MC_YEARS*12,V0,monthly};
@@ -7739,6 +7748,14 @@ function renderFsChart(chartKey){
 const CHANGELOG_DATA = {
   sim: [
     {date:'2026-12-07 · v31', groups:[
+      {title:'🐞 ตรวจ bug รอบแรก — แก้ 6 จุด (พิสูจน์ด้วยข้อมูลจริงก่อนแก้ + เพิ่ม test กันย้อนกลับ 11 ข้อ)', items:[
+        '<b>★ Forward engine: FRED ดึงไม่ได้ = บันทึก NEUTRAL เงียบๆ ถาวร</b> · ทดสอบให้ไม่มี FRED เลย → ทุกวันเป็น NEUTRAL และ errors ว่าง · log เป็น append-only จึงแก้ย้อนไม่ได้ → <b>แก้:</b> ด่านตรวจ DGS10 / HY OAS / DXY / WALCL / DFII10 ต้องมี ≥61 จุดและไม่เก่ากว่า NAV เกิน 14 วัน ไม่ผ่าน = หยุดทั้งรอบ ไม่แตะ log (Actions ขึ้นแดง รอบหน้าลองใหม่) · ดึง fredgraph ลองซ้ำ 3 ครั้ง',
+        '<b>★ Forward engine: NAV หาย 1 วัน = ผลตอบแทน 2 วันหาย</b> · ลบ NAV A75 ช่องเดียว → ผลเดือน พ.ย. คลาด 1.15 จุด (0.9756 แทน 0.9870) · <b>แก้:</b> เทียบ NAV ล่าสุดที่มีจริงของกองนั้น · ถ้าวันล่าสุดใน log หายจากชีต = แจ้ง error ชัดๆ',
+        'Forward engine: จำ preset ต้นฉบับตั้งแต่โหลดแอป (เดิมจำทีหลัง → ถ้าเพิ่มสายที่แก้ preset ไว้ก่อน สายปกติจะได้ preset ผิด · ยังไม่เคยเกิดจริง)',
+        '<b>วิกฤต: เล่นซ้ำกับพอร์ตวันนี้ ไปเอาขาดทุนของวิกฤตถัดไปมานับ</b> · แถว ต.ค. 2023 ของ TH ใช้จุดต่ำสุด 14 ส.ค. 2024 (−฿23,626) · <b>แก้:</b> หาขาดทุนสูงสุดเฉพาะในช่วงเหตุการณ์ หลังจากนั้นหาแค่วันฟื้น · เขียนให้ชัดว่า &quot;ฟื้น&quot; ตารางบนนับจากจุดต่ำสุด ตารางล่างนับจากจุดสูงสุดก่อนเหตุการณ์',
+        '<b>Monte Carlo: &quot;แบบระวัง&quot; กลับมองดีกว่าเมื่อค่าเฉลี่ยติดลบ</b> (หักครึ่งของค่าลบ = บวกเพิ่ม: P50 94.1 → 96.97) · <b>แก้:</b> ลดเฉพาะค่าเฉลี่ยที่เป็นบวก ทั้งจำลองและ calibration · แผนที่มีในตัวเลือกตอนนี้ค่าเฉลี่ยบวกทุกตัว ตัวเลขบนจอเดิมจึงไม่เปลี่ยน',
+        'Monte Carlo: ไม่ติ๊กแผนไหนแล้วกดจำลอง เคยขึ้น error โปรแกรม → ขึ้น &quot;เลือกอย่างน้อย 1 แผน&quot;'
+      ]},
       {title:'★ แท็บใหม่ 🧪 Simulation — เลือกแผนถือยาว + ตั้งความคาดหวัง (ไม่ใช่จับจังหวะ)', items:[
         'หลักออกแบบ: รายงานเป็นช่วงเสมอ · บอกความยาวข้อมูลทุกครั้ง · กองไหนไม่มีข้อมูลช่วงนั้น = เขียนว่า <b>ไม่มีข้อมูล</b> ไม่เดา/ไม่ใช้ตัวแทน · <b>ไม่มีปุ่ม &quot;หาแผนที่ดีที่สุด&quot;</b> โดยตั้งใจ'
       ]},
