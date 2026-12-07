@@ -952,6 +952,9 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
   .tab-btn { flex: 1; text-align: center; padding: 6px 4px; }
 }
 .mc-run-btn:focus-visible, .navpbtn:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+/* กราฟกรวย MC: เดิม 320px แกน Y สั้น แถบกรวยแบนจนอ่านยาก → สูงตามจอ */
+.mc-chart-box { height: clamp(420px, 62vh, 640px); }
+@media(max-width:480px) { .mc-chart-box { height: clamp(360px, 58vh, 480px); } }
 </style>
 </head>
 <body>
@@ -7389,7 +7392,7 @@ function renderMC(){
         h+='</tr>';}
       h+='</table></div>';
     }
-    h+='<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--b1)"><div id="mc-legend"></div><div class="chart-box" style="height:320px;margin-top:10px"><canvas id="mc-chart" aria-label="กรวยมูลค่าพอร์ตจาก Monte Carlo"></canvas></div></div>';
+    h+='<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--b1)"><div id="mc-legend"></div><div class="chart-box mc-chart-box" style="margin-top:10px"><canvas id="mc-chart" aria-label="กรวยมูลค่าพอร์ตจาก Monte Carlo"></canvas></div></div>';
   }
   // calibration
   if(MC_CAL){
@@ -7405,7 +7408,7 @@ function renderMC(){
   if(R&&!R.err){const S=MC_MODE==='safe'?R.safe:R.hist;_mcLegend(S);_mcChart(S);}
 }
 let mcChart=null, MC_FOCUS=null;
-const _mcFmtB=v=>{const a=Math.abs(v);return '฿'+(a>=1e6?(v/1e6).toFixed(a>=1e7?1:2)+'M':a>=1e3?Math.round(v/1e3)+'k':Math.round(v));};
+const _mcFmtB=v=>{const a=Math.abs(v);return '฿'+(a>=1e6?String(+(v/1e6).toFixed(a>=1e7?1:2))+'M':a>=1e3?Math.round(v/1e3)+'k':Math.round(v));};   // ฿1M · ฿1.2M · ฿1.14M
 const _mcShort=n=>n.split(' (')[0];
 function setMCFocus(n){MC_FOCUS=n;const R=MC_RESULT;if(R&&!R.err){_mcLegend(MC_MODE==='safe'?R.safe:R.hist);_mcChart(MC_MODE==='safe'?R.safe:R.hist);}}
 // ปุ่มเลือกแผนที่จะดูกรวย + legend แบบ HTML (ไม่ใช้ legend ของ Chart.js — 6 รายการเล็กๆ อ่านยาก)
@@ -7453,7 +7456,12 @@ function _mcChart(S){
   for(const n of S.names)if(n!==k)ds.push({label:'P50 '+_mcShort(n),data:S.band[n].map(x=>Math.round(x[2])),borderColor:'rgba(226,232,240,.45)',borderDash:[2,3],borderWidth:1.5,fill:false,pointRadius:0,tension:.25,_other:true});
   const lastB=b[b.length-1];
   const yrs=S.months/12;
-  const narrow=(cv.parentElement&&cv.parentElement.clientWidth||800)<520;   // มือถือ: ป้ายปลายเส้นเฉพาะ P95/P50/P5 ให้กราฟมีที่
+  const narrow=(cv.parentElement&&cv.parentElement.clientWidth||800)<520;
+  // ช่วงแกน Y: ล่าง = ต่ำกว่าค่าต่ำสุดเล็กน้อย (ไม่เริ่มที่ 0 → กรวยไม่แบน) · บน = เผื่อ 6% ไม่ให้ P95 ชนเพดาน
+  const allV=ds.flatMap(d=>d.data);const vMin=Math.min(...allV),vMax=Math.max(...allV);
+  // ปัดขอบแกนเป็นเลขกลม (1/2/2.5/5 × 10^n) — ไม่งั้นป้ายขอบเป็น ฿172k / ฿1.24M
+  const rawStep=(vMax-vMin)/6,p10=Math.pow(10,Math.floor(Math.log10(rawStep))),step=[1,2,2.5,5,10].map(m=>m*p10).find(x=>x>=rawStep);
+  const yMin=Math.max(0,Math.floor(vMin/step)*step),yMax=Math.ceil((vMax+(vMax-vMin)*0.04)/step)*step;   // มือถือ: ป้ายปลายเส้นเฉพาะ P95/P50/P5 ให้กราฟมีที่
   mcChart=new Chart(cv.getContext('2d'),{type:'line',data:{labels,datasets:ds},plugins:[_mcEndLabels],
     options:{responsive:true,maintainAspectRatio:false,animation:false,layout:{padding:{right:narrow?66:96,top:6}},
       interaction:{mode:'index',intersect:false},
@@ -7468,7 +7476,7 @@ function _mcChart(S){
       scales:{
         x:{type:'linear',min:0,max:S.months,grid:{color:'rgba(255,255,255,.04)',drawTicks:false},border:{display:false},
           ticks:{color:'#6b7f95',font:{size:11},maxRotation:0,stepSize:yrs<=3?6:12,padding:6,callback:v=>v===0?'วันนี้':(v%12===0?'ปี '+(v/12):'')}},
-        y:{grid:{color:'rgba(255,255,255,.06)',drawTicks:false},border:{display:false},ticks:{color:'#6b7f95',font:{size:11},padding:8,maxTicksLimit:6,callback:v=>_mcFmtB(v)}}}}});
+        y:{min:yMin,max:yMax,grid:{color:'rgba(255,255,255,.06)',drawTicks:false},border:{display:false},ticks:{color:'#6b7f95',font:{size:11},padding:8,stepSize:step,callback:v=>_mcFmtB(v)}}}}});
   // x เป็นแกนตัวเลข (เดือน) → data ต้องเป็นจุด {x,y}
   for(const d of mcChart.data.datasets)d.data=d.data.map((y,j)=>({x:tm[j],y}));
   mcChart.update('none');
@@ -7823,6 +7831,7 @@ const CHANGELOG_DATA = {
         '<b>ป้ายค่าที่ปลายเส้น</b> P95 / P50 / P5 + P50 ของแผนอื่น (เส้นจุดจางๆ) อ่านผลปลายทางได้ทันทีโดยไม่ต้อง hover · ป้ายไม่ทับกัน · มือถือโชว์แค่ P95/P50/P5 ให้กราฟมีที่',
         '<b>เลือกดูกรวยของแผนไหนก็ได้</b> (ปุ่มเหนือกราฟ · เดิมเห็นได้แค่แผนแรก) — เก็บกรวยทุกแผน (≤3 ปีรายเดือน, ยาวกว่านั้นทุก 3 เดือน) เวลารวมยัง ~1 วินาทีที่ 10,000 เส้นทาง 10 ปี',
         'แกน X เป็น วันนี้ / ปี 1 / ปี 2… ไม่เอียง · แกน Y เป็น ฿k / ฿M · tooltip บอก ปีที่/เดือน และเรียงค่ามาก→น้อย · กราฟสูงขึ้น 240→320px',
+        '<b>แกน Y สูงขึ้น</b>: กราฟ 320px → สูงตามจอ (420–640px · มือถือ 360–480px) · แกนไม่เริ่มที่ ฿0 อีก (กรวยแบน) — ล่าง = ใต้ค่าต่ำสุด บน = เผื่อ 4% · ขอบแกนปัดเป็นเลขกลม (฿200k/฿400k… ไม่ใช่ ฿172k/฿1.24M) · ป้าย ฿1M แทน ฿1.00M',
         '<b>ส่วนหัวล้นจอ</b> (มีอยู่แล้วตั้งแต่ v30 ตอนโหลดข้อมูลเสร็จ แล้วแย่ลงเมื่อเพิ่มแท็บที่ 4 → ทั้งหน้าเลื่อนแนวนอนได้ที่จอ ~1000px) → จอกว้างให้ส่วนหัวกว้างได้ 1160px · จอ ≤1100px แถวแท็บลงบรรทัดใหม่เต็มความกว้าง · ซ่อนเวลาอัปเดตบนหัวเมื่อจอ ≤1240px'
       ]},
       {title:'🐞 ตรวจ bug รอบแรก — แก้ 6 จุด (พิสูจน์ด้วยข้อมูลจริงก่อนแก้ + เพิ่ม test กันย้อนกลับ 11 ข้อ)', items:[
