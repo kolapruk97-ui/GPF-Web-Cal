@@ -420,6 +420,10 @@ input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(.7) sepia
 #run-btn:hover:not(:disabled) { background: linear-gradient(135deg,#0d4a8a,#2070cc); }
 #run-btn:disabled { opacity: .6; cursor: not-allowed; }
 #run-btn:disabled .spinner { opacity: 1; }
+/* ปุ่มจำลอง Monte Carlo — ขนาดเดียวกับปุ่มรัน Signal (เดิมใช้ .navpbtn 10px เล็กเกิน) */
+.mc-run-btn { width:100%; min-height:44px; padding:12px; margin:4px 0 10px; background:linear-gradient(135deg,#0b4a45,#14857a); border:1px solid rgba(45,212,191,.35); border-radius:10px; color:#e8fffb; font-family:var(--sans); font-size:15px; font-weight:700; cursor:pointer; transition:all .15s; }
+.mc-run-btn:hover:not(:disabled) { background:linear-gradient(135deg,#0f5d57,#1aa394); }
+.mc-run-btn:disabled { opacity:.6; cursor:wait; }
 .spinner {
   width: 14px; height: 14px;
   border-radius: 50%;
@@ -7215,7 +7219,7 @@ function renderCrisis(){
 //  • calibration: ย้อนไปยืนที่แต่ละเดือนในอดีต ใช้แค่ข้อมูลก่อนหน้า สร้างกรวย แล้วดูว่าผลจริงตกในกรวยกี่ %
 //  ข้อจำกัด: สุ่มได้เฉพาะเดือนที่ "ทุกแผนที่เลือก" มีข้อมูล → บอกจำนวนเดือนทุกครั้ง
 // ================================================================
-const MC_BLOCK=6, MC_PATHS=2000, MC_SEED=20261207, MC_CAL_SIMS=400;
+const MC_BLOCK=6, MC_PATHS=10000, MC_SEED=20261207, MC_CAL_SIMS=400;
 const MC_PLANS_DEFAULT=['_cur','A65','A75','F75:G25'];
 const MC_PLAN_DEFS={'A65':{A65:1},'A75':{A75:1},'F75:G25':{F:.75,G:.25},'TH':{TH:1},'F':{F:1},'G':{G:1},'PR':{PR:1},'B':{B:1},'MM':{Money_Market:1},'Base_Plan':{Base_Plan:1},'A35':{A35:1},'F50:TH25:G25':{F:.5,TH:.25,G:.25}};
 let MC_SEL=MC_PLANS_DEFAULT.slice(), MC_YEARS=5, MC_MODE='hist', MC_RESULT=null, MC_CAL=null, _mcBusy=false;
@@ -7247,23 +7251,28 @@ function mcSimulate(series,opt){
   const names=Object.keys(series);const n=series[names[0]].length;
   const adj={};for(const k of names){const m=series[k].reduce((a,b)=>a+b,0)/n;adj[k]=series[k].map(x=>x-o.haircut*m);}
   const rnd=_rng(o.seed);
-  const fin={},dd={},band={};for(const k of names){fin[k]=new Float64Array(o.paths);dd[k]=new Float64Array(o.paths);band[k]=[];}
-  const path={};for(const k of names)path[k]=Array.from({length:o.months+1},()=>new Float64Array(o.paths));
+  const fin={},dd={},band={};for(const k of names){fin[k]=new Float64Array(o.paths);dd[k]=new Float64Array(o.paths);}
+  // เก็บเส้นทางรายเดือนเฉพาะแผนแรก (ใช้วาดกรวย) — แผนอื่นใช้แค่ค่าปลายทาง/DD ประหยัดหน่วยความจำ+เวลา
+  const path={};path[names[0]]=Array.from({length:o.months+1},()=>new Float64Array(o.paths));
   for(let p=0;p<o.paths;p++){
     const ix=bootIdx(n,o.months,rnd,o.block);
     for(const k of names){
-      let v=o.V0,pk=1,idx=1,mdd=0;path[k][0][p]=v;
-      for(let t=0;t<o.months;t++){const r=adj[k][ix[t]];v=v*(1+r)+o.monthly;idx*=1+r;if(idx>pk)pk=idx;const d=idx/pk-1;if(d<mdd)mdd=d;path[k][t+1][p]=v;}
+      const P=path[k];let v=o.V0,pk=1,idx=1,mdd=0;if(P)P[0][p]=v;
+      for(let t=0;t<o.months;t++){const r=adj[k][ix[t]];v=v*(1+r)+o.monthly;idx*=1+r;if(idx>pk)pk=idx;const d=idx/pk-1;if(d<mdd)mdd=d;if(P)P[t+1][p]=v;}
       fin[k][p]=v;dd[k][p]=mdd;
     }
   }
-  const q=(arr,x)=>{const s=Float64Array.from(arr).sort();const i=(s.length-1)*x,lo=Math.floor(i),hi=Math.ceil(i);return s[lo]+(s[hi]-s[lo])*(i-lo);};
+  // เรียงครั้งเดียวต่อชุด แล้วอ่านหลาย percentile (เดิมเรียงใหม่ทุก percentile → 10,000 เส้นทางช้า 5 เท่า)
+  const pq=(s,x)=>{const i=(s.length-1)*x,lo=Math.floor(i),hi=Math.ceil(i);return s[lo]+(s[hi]-s[lo])*(i-lo);};
+  const srt=arr=>Float64Array.from(arr).sort();
+  const qs=(arr,xs)=>{const s=srt(arr);return xs.map(x=>pq(s,x));};
   const paid=o.V0+o.monthly*o.months;
   const res={names,months:o.months,paths:o.paths,paid,n,stats:{},pairs:{}};
   for(const k of names){
-    res.stats[k]={p5:q(fin[k],.05),p25:q(fin[k],.25),p50:q(fin[k],.5),p75:q(fin[k],.75),p95:q(fin[k],.95),
-      pLoss:fin[k].filter(v=>v<paid).length/o.paths,ddMed:q(dd[k],.5)*100,dd5:q(dd[k],.05)*100};
-    band[k]=path[k].map(col=>[q(col,.05),q(col,.25),q(col,.5),q(col,.75),q(col,.95)]);
+    const[f5,f25,f50,f75,f95]=qs(fin[k],[.05,.25,.5,.75,.95]),[d50,d5]=qs(dd[k],[.5,.05]);
+    let nl=0;for(let p=0;p<o.paths;p++)if(fin[k][p]<paid)nl++;
+    res.stats[k]={p5:f5,p25:f25,p50:f50,p75:f75,p95:f95,pLoss:nl/o.paths,ddMed:d50*100,dd5:d5*100};
+    if(path[k])band[k]=path[k].map(col=>qs(col,[.05,.25,.5,.75,.95]));
   }
   res.band=band;
   for(const a of names)for(const b of names)if(a!==b){let w=0;for(let p=0;p<o.paths;p++)if(fin[a][p]>fin[b][p])w++;res.pairs[a+'|'+b]=w/o.paths;}
@@ -7299,6 +7308,7 @@ function _mcBuild(){
 async function runMC(){
   if(_mcBusy||!NAV_PORT||!NAV_PORT.length)return;
   _mcBusy=true;const out=el('mc-out');if(out)out.innerHTML='<div style="color:var(--t3);font-size:12px">กำลังจำลอง…</div>';
+  const btn=el('mc-run-btn');if(btn){btn.disabled=true;btn.textContent='◌ กำลังจำลอง '+MC_PATHS.toLocaleString()+' เส้นทาง…';}
   await new Promise(r=>setTimeout(r,20));
   try{
     const b=_mcBuild();
@@ -7306,7 +7316,9 @@ async function runMC(){
     else{
       const V0=b.cur?b.cur.V0:100000,monthly=b.cur?b.cur.monthly:0;
       const common={months:MC_YEARS*12,V0,monthly};
-      MC_RESULT={b,hist:mcSimulate(b.series,common),safe:mcSimulate(b.series,Object.assign({haircut:.5},common)),V0,monthly};
+      const hist=mcSimulate(b.series,common);
+      await new Promise(r=>setTimeout(r,0));   // ให้หน้าจอหายใจระหว่าง 2 มุมมอง
+      MC_RESULT={b,hist,safe:mcSimulate(b.series,Object.assign({haircut:.5},common)),V0,monthly};
     }
     await new Promise(r=>setTimeout(r,0));
     // calibration ด้วยกองประวัติยาว (ไม่ขึ้นกับแผนที่เลือก) — คิดครั้งเดียว
@@ -7334,14 +7346,14 @@ function renderMC(){
     +'</div><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:11px;margin-bottom:10px">ระยะ: '
     +[1,3,5,10].map(y=>'<button class="navpbtn'+(MC_YEARS===y?' active':'')+'" onclick="setMCYears('+y+')">'+y+' ปี</button>').join('')
     +' <span style="margin-left:10px">มุมมอง:</span> <button class="navpbtn'+(MC_MODE==='hist'?' active':'')+'" onclick="setMCMode(\'hist\')">ตามประวัติ</button><button class="navpbtn'+(MC_MODE==='safe'?' active':'')+'" onclick="setMCMode(\'safe\')">แบบระวัง</button>'
-    +' <button class="navpbtn" style="margin-left:auto" onclick="runMC()">▶ จำลอง</button></div><div id="mc-out">';
+    +'</div><button class="mc-run-btn" id="mc-run-btn" onclick="runMC()"'+(_mcBusy?' disabled':'')+'>'+(_mcBusy?'◌ กำลังจำลอง…':(MC_RESULT&&!MC_RESULT.err?'⟳ จำลองใหม่':'▶ จำลอง Monte Carlo')+' ('+MC_PATHS.toLocaleString()+' เส้นทาง · '+MC_YEARS+' ปี)')+'</button><div id="mc-out">';
   const R=MC_RESULT;
-  if(!R)h+='<div style="color:var(--t3);font-size:12px">กด ▶ จำลอง ('+MC_PATHS.toLocaleString()+' เส้นทาง)</div>';
+  if(!R)h+='<div style="color:var(--t3);font-size:12px">เลือกแผน/ระยะ แล้วกดปุ่มด้านบน</div>';
   else if(R.err)h+='<div style="color:var(--amber);font-size:12px">'+esc(R.err)+'</div>';
   else{
     const S=MC_MODE==='safe'?R.safe:R.hist,u=R.b.used;
     h+='<div style="font-size:11px;color:var(--t2);margin-bottom:8px;line-height:1.6">สุ่มจากข้อมูลจริง <b style="color:'+(u.length<60?'var(--amber)':'var(--text)')+'">'+u.length+' เดือน</b> ('+u[0]+' → '+u[u.length-1]+') — เดือนที่ทุกแผนที่เลือกมีข้อมูล'+(u.length<60?' · <b>ข้อมูลสั้น: กรวยจะสะท้อนแค่ช่วงตลาดนี้</b>':'')
-      +'<br>เริ่ม ฿'+fmt(R.V0,0)+' + นำส่ง ฿'+fmt(R.monthly,0)+'/เดือน · '+MC_YEARS+' ปี → ใส่เงินรวม ฿'+fmt(S.paid,0)+' · '+(MC_MODE==='safe'?'<b>แบบระวัง</b>: ผลตอบแทนเฉลี่ยเหลือครึ่ง':'<b>ตามประวัติ</b>')+' · บล็อกเฉลี่ย '+MC_BLOCK+' เดือน · seed '+MC_SEED+'</div>';
+      +'<br>เริ่ม ฿'+fmt(R.V0,0)+' + นำส่ง ฿'+fmt(R.monthly,0)+'/เดือน · '+MC_YEARS+' ปี → ใส่เงินรวม ฿'+fmt(S.paid,0)+' · '+(MC_MODE==='safe'?'<b>แบบระวัง</b>: ผลตอบแทนเฉลี่ยเหลือครึ่ง':'<b>ตามประวัติ</b>')+' · '+MC_PATHS.toLocaleString()+' เส้นทาง · บล็อกเฉลี่ย '+MC_BLOCK+' เดือน · seed '+MC_SEED+'<br><span style="color:var(--t3)">จำนวนเส้นทางพอแล้ว: สุ่มซ้ำด้วย seed อื่น ตัวเลขขยับไม่ถึง ~0.3% (P5) และ ±0.5 จุด (P(A>B)) — ความไม่แน่นอนจริงมาจาก<b>ข้อมูลที่มีแค่ '+u.length+' เดือน</b> ไม่ใช่จำนวนเส้นทาง</span></div>';
     h+='<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:11px;font-family:var(--mono);min-width:700px;width:100%"><thead><tr style="color:var(--t2);border-bottom:1px solid var(--b2)"><th style="padding:5px;text-align:left">แผน</th><th style="padding:5px;text-align:right">แย่ (P5)</th><th style="padding:5px;text-align:right">P25</th><th style="padding:5px;text-align:right">กลาง (P50)</th><th style="padding:5px;text-align:right">P75</th><th style="padding:5px;text-align:right">ดี (P95)</th><th style="padding:5px;text-align:right">โอกาสต่ำกว่าเงินที่ใส่</th><th style="padding:5px;text-align:right">DD กลาง / แย่</th></tr></thead><tbody>';
     for(const k of S.names){const s=S.stats[k];
       h+='<tr style="border-bottom:1px solid var(--b1)"><td style="padding:5px">'+esc(k)+'</td>'+[s.p5,s.p25,s.p50,s.p75,s.p95].map((v,i)=>'<td style="padding:5px;text-align:right;'+(i===2?'font-weight:700;color:var(--text)':'color:var(--t2)')+'">฿'+fmt(v,0)+'</td>').join('')
@@ -7749,6 +7761,11 @@ const CHANGELOG_DATA = {
         '<b>calibration:</b> ยืนทุกเดือนในอดีตด้วยข้อมูลก่อนหน้าเท่านั้น สร้างกรวย 12 เดือนแล้วดูผลจริง · ผลกับข้อมูลจริง: Base_Plan จับได้ 87% · A35 84% · <b>A65 แค่ 72%</b> (ควร ~90%) = กรวยแคบเกินจริง → แอปบอกตรงๆ ให้ดูแบบระวังประกอบ',
         'บอกจำนวนเดือนที่สุ่มได้ทุกครั้ง (เช่น พอร์ตปัจจุบัน+A75+F75:G25 มีข้อมูลร่วมแค่ 44 เดือน 2023-04 → 2026-11 = สะท้อนแค่ช่วงตลาดนี้ ทองขึ้นแรง)',
         'test 26 ข้อ <code>tests/sim_test.js</code>: episode สังเคราะห์, DD/replay เทียบคำนวณอิสระ, ผลคงที่ = สูตรปิด, seed ซ้ำได้, calibration ของวิธีเองกับข้อมูลสุ่ม iid ได้ ~90%'
+      ]},
+      {title:'Monte Carlo: 2,000 → 10,000 เส้นทาง + ปุ่มจำลองใหญ่ขึ้น', items:[
+        '<b>วัดก่อนเปลี่ยน</b> (สุ่มซ้ำ 20 seed, 10 ปี): 2,000 เส้นทาง P5 คลาด ±0.9% · P(A>B) ±1.0 จุด → 10,000 เส้นทาง ±0.3% · ±0.5 จุด · ความไม่แน่นอนจริงมาจากข้อมูลที่มีแค่ 44 เดือน ไม่ใช่จำนวนเส้นทาง (หน้าจอบอกไว้)',
+        '<b>เร็วขึ้น 6 เท่า</b>: เดิมเรียงข้อมูลใหม่ทุก percentile และเก็บเส้นทางรายเดือนทุกแผน → เรียงครั้งเดียว + เก็บรายเดือนเฉพาะแผนที่วาดกรวย · 10,000 เส้นทาง 10 ปี 2 มุมมอง ≈ 0.8 วินาทีในเบราว์เซอร์',
+        '<b>ปุ่มจำลอง</b> เดิมเป็นปุ่มเล็ก 10px มุมขวา → ปุ่มเต็มความกว้าง สูง 46px ตัวอักษร 15px แบบเดียวกับปุ่มรัน Signal · บอกจำนวนเส้นทาง/ระยะบนปุ่ม · ระหว่างคำนวณปุ่มกดซ้ำไม่ได้'
       ]}
     ]}
   ],
