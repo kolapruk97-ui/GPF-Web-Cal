@@ -942,6 +942,16 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
+/* V31: ส่วนหัวมี 4 แท็บ + ป้าย synced/เวลา → เดิมกว้างเกิน 900px แล้วทั้งหน้าเลื่อนแนวนอนได้
+   จอกว้าง: ให้ส่วนหัวกว้างกว่าเนื้อหาได้ · จอกลาง/แคบ: แถวแท็บขึ้นบรรทัดใหม่เต็มความกว้าง (แบบเดียวกับมือถือ) */
+.hdr-inner { max-width: 1160px; }
+@media(max-width:1240px) { #last-update-hdr { display: none; } }
+@media(max-width:1100px) {
+  .hdr-inner { flex-wrap: wrap; height: auto; min-height: 56px; padding: 6px 0; row-gap: 6px; }
+  .tab-nav { order: 3; width: 100%; }
+  .tab-btn { flex: 1; text-align: center; padding: 6px 4px; }
+}
+.mc-run-btn:focus-visible, .navpbtn:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
 </style>
 </head>
 <body>
@@ -7260,13 +7270,15 @@ function mcSimulate(series,opt){
   const adj={};for(const k of names){const m=series[k].reduce((a,b)=>a+b,0)/n;const cut=o.haircut*Math.max(0,m);adj[k]=series[k].map(x=>x-cut);}
   const rnd=_rng(o.seed);
   const fin={},dd={},band={};for(const k of names){fin[k]=new Float64Array(o.paths);dd[k]=new Float64Array(o.paths);}
-  // เก็บเส้นทางรายเดือนเฉพาะแผนแรก (ใช้วาดกรวย) — แผนอื่นใช้แค่ค่าปลายทาง/DD ประหยัดหน่วยความจำ+เวลา
-  const path={};path[names[0]]=Array.from({length:o.months+1},()=>new Float64Array(o.paths));
+  // กรวยของทุกแผน: เก็บมูลค่าเฉพาะบางเดือน (≤3 ปี ทุกเดือน · ยาวกว่านั้นทุก 3 เดือน) — พอสำหรับกราฟ ประหยัดเวลาเรียงข้อมูล
+  const bs=o.months<=36?1:3;const bandT=[];for(let t=0;t<=o.months;t+=bs)bandT.push(t);if(bandT[bandT.length-1]!==o.months)bandT.push(o.months);
+  const colOf=new Int32Array(o.months+1).fill(-1);bandT.forEach((t,j)=>colOf[t]=j);
+  const path={};for(const k of names)path[k]=bandT.map(()=>new Float64Array(o.paths));
   for(let p=0;p<o.paths;p++){
     const ix=bootIdx(n,o.months,rnd,o.block);
     for(const k of names){
-      const P=path[k];let v=o.V0,pk=1,idx=1,mdd=0;if(P)P[0][p]=v;
-      for(let t=0;t<o.months;t++){const r=adj[k][ix[t]];v=v*(1+r)+o.monthly;idx*=1+r;if(idx>pk)pk=idx;const d=idx/pk-1;if(d<mdd)mdd=d;if(P)P[t+1][p]=v;}
+      const P=path[k];let v=o.V0,pk=1,idx=1,mdd=0;P[0][p]=v;
+      for(let t=0;t<o.months;t++){const r=adj[k][ix[t]];v=v*(1+r)+o.monthly;idx*=1+r;if(idx>pk)pk=idx;const d=idx/pk-1;if(d<mdd)mdd=d;const c=colOf[t+1];if(c>=0)P[c][p]=v;}
       fin[k][p]=v;dd[k][p]=mdd;
     }
   }
@@ -7280,9 +7292,9 @@ function mcSimulate(series,opt){
     const[f5,f25,f50,f75,f95]=qs(fin[k],[.05,.25,.5,.75,.95]),[d50,d5]=qs(dd[k],[.5,.05]);
     let nl=0;for(let p=0;p<o.paths;p++)if(fin[k][p]<paid)nl++;
     res.stats[k]={p5:f5,p25:f25,p50:f50,p75:f75,p95:f95,pLoss:nl/o.paths,ddMed:d50*100,dd5:d5*100};
-    if(path[k])band[k]=path[k].map(col=>qs(col,[.05,.25,.5,.75,.95]));
+    band[k]=path[k].map(col=>qs(col,[.05,.25,.5,.75,.95]));
   }
-  res.band=band;
+  res.band=band;res.bandT=bandT;res.V0=o.V0;res.monthly=o.monthly;
   for(const a of names)for(const b of names)if(a!==b){let w=0;for(let p=0;p<o.paths;p++)if(fin[a][p]>fin[b][p])w++;res.pairs[a+'|'+b]=w/o.paths;}
   return res;
 }
@@ -7377,7 +7389,7 @@ function renderMC(){
         h+='</tr>';}
       h+='</table></div>';
     }
-    h+='<div class="chart-box" style="height:240px;margin-top:12px"><canvas id="mc-chart"></canvas></div>';
+    h+='<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--b1)"><div id="mc-legend"></div><div class="chart-box" style="height:320px;margin-top:10px"><canvas id="mc-chart" aria-label="กรวยมูลค่าพอร์ตจาก Monte Carlo"></canvas></div></div>';
   }
   // calibration
   if(MC_CAL){
@@ -7390,20 +7402,78 @@ function renderMC(){
   }
   h+='<div style="font-size:10px;color:var(--t3);margin-top:8px">* แผนผสมคิดแบบปรับสัดส่วนกลับทุกเดือน · เงินนำส่งคงที่ (เฉลี่ย 3 งวดล่าสุด) · ไม่มีปุ่ม "หาแผนที่ดีที่สุด" โดยตั้งใจ — ใช้ดูช่วงที่เป็นไปได้ ไม่ใช่คำทำนาย</div></div></div>';
   sec.innerHTML=h;
-  if(R&&!R.err)_mcChart(MC_MODE==='safe'?R.safe:R.hist);
+  if(R&&!R.err){const S=MC_MODE==='safe'?R.safe:R.hist;_mcLegend(S);_mcChart(S);}
 }
-let mcChart=null;
+let mcChart=null, MC_FOCUS=null;
+const _mcFmtB=v=>{const a=Math.abs(v);return '฿'+(a>=1e6?(v/1e6).toFixed(a>=1e7?1:2)+'M':a>=1e3?Math.round(v/1e3)+'k':Math.round(v));};
+const _mcShort=n=>n.split(' (')[0];
+function setMCFocus(n){MC_FOCUS=n;const R=MC_RESULT;if(R&&!R.err){_mcLegend(MC_MODE==='safe'?R.safe:R.hist);_mcChart(MC_MODE==='safe'?R.safe:R.hist);}}
+// ปุ่มเลือกแผนที่จะดูกรวย + legend แบบ HTML (ไม่ใช้ legend ของ Chart.js — 6 รายการเล็กๆ อ่านยาก)
+function _mcLegend(S){
+  const box=el('mc-legend');if(!box)return;
+  const f=S.names.includes(MC_FOCUS)?MC_FOCUS:S.names[0];
+  const chip=n=>'<button class="navpbtn'+(n===f?' active':'')+'" style="font-size:11px;padding:4px 10px" onclick="setMCFocus(\''+esc(n).replace(/'/g,'&#39;')+'\')">'+esc(_mcShort(n))+'</button>';
+  const sw=(st)=>'<span style="display:inline-block;width:18px;height:10px;border-radius:2px;vertical-align:middle;margin-right:5px;'+st+'"></span>';
+  box.innerHTML='<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px"><span style="font-size:11px;color:var(--t2)">ดูกรวยของ:</span>'+S.names.map(chip).join('')+'</div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:14px;font-size:11px;color:var(--t2)">'
+    +'<span>'+sw('height:3px;background:#2dd4bf')+'กลาง (P50)</span>'
+    +'<span>'+sw('background:rgba(45,212,191,.38)')+'ครึ่งหนึ่งของเส้นทาง (P25–P75)</span>'
+    +'<span>'+sw('background:rgba(45,212,191,.14)')+'90% ของเส้นทาง (P5–P95)</span>'
+    +'<span>'+sw('height:0;border-top:2px dashed #8aa0b8')+'เงินที่ใส่สะสม</span>'
+    +(S.names.length>1?'<span>'+sw('height:0;border-top:1.5px dotted rgba(226,232,240,.55)')+'กลาง (P50) ของแผนอื่น</span>':'')
+    +'</div>';
+}
+// ป้ายค่าที่ปลายเส้น (P95 / P50 / P5) — อ่านค่าปลายทางได้ทันทีโดยไม่ต้อง hover
+const _mcEndLabels={id:'mcEndLabels',afterDatasetsDraw(c){
+  const o=c.options.plugins.mcEndLabels;if(!o||!o.items)return;
+  const ctx=c.ctx,xs=c.scales.x,ys=c.scales.y,x=xs.getPixelForValue(xs.max)+6;   // แกน x เป็นเดือน → ปลายขวา = xs.max
+  ctx.save();ctx.font='600 '+(c.width<520?10:11)+'px '+getComputedStyle(document.body).fontFamily;ctx.textBaseline='middle';
+  let prevY=-1e9;
+  for(const it of [...o.items].sort((a,b)=>b.v-a.v)){   // เรียงบน→ล่าง กันป้ายทับกัน
+    let y=ys.getPixelForValue(it.v);if(y-prevY<13)y=prevY+13;prevY=y;
+    ctx.fillStyle=it.c;ctx.fillText(it.t,x,y);
+  }
+  ctx.restore();}};
 function _mcChart(S){
   const cv=el('mc-chart');if(!cv||typeof Chart==='undefined')return;
   if(mcChart){try{mcChart.destroy();}catch(_){}mcChart=null;}
-  const k=S.names[0],b=S.band[k];const labels=b.map((_,t)=>t%12===0?'ปี '+(t/12):'');
-  const line=(i,lab,col,fill)=>({label:lab,data:b.map(x=>Math.round(x[i])),borderColor:col,backgroundColor:fill||'transparent',fill:fill?'-1':false,pointRadius:0,borderWidth:i===2?2:1,tension:.2});
-  const ds=[line(0,'P5','rgba(255,61,90,.6)'),line(4,'P95','rgba(0,230,118,.6)','rgba(45,212,191,.06)'),line(1,'P25','rgba(255,193,32,.5)'),line(3,'P75','rgba(255,193,32,.5)','rgba(255,193,32,.08)'),line(2,'P50 '+k,'#ffc120')];
-  const paidLine={label:'เงินที่ใส่',data:b.map((_,t)=>Math.round(S.paid-(S.months-t)*((S.paid-b[0][2])/S.months))),borderColor:'#6b7f95',borderDash:[4,3],pointRadius:0,borderWidth:1,fill:false};
-  mcChart=new Chart(cv.getContext('2d'),{type:'line',data:{labels,datasets:ds.concat([paidLine])},options:{responsive:true,maintainAspectRatio:false,animation:false,
-    plugins:{legend:{labels:{color:'#9fb3c8',boxWidth:10,font:{size:10}}},tooltip:{mode:'index',intersect:false,callbacks:{title:c=>'เดือน '+c[0].dataIndex,label:c=>c.dataset.label+': ฿'+c.parsed.y.toLocaleString()}}},
-    scales:{x:{ticks:{color:'#6b7f95',autoSkip:false,font:{size:10}},grid:{color:'rgba(255,255,255,.04)'}},y:{ticks:{color:'#6b7f95',font:{size:10},callback:v=>'฿'+(v/1000).toFixed(0)+'k'},grid:{color:'rgba(255,255,255,.06)'}}}}});
+  const k=S.names.includes(MC_FOCUS)?MC_FOCUS:S.names[0];
+  const b=S.band[k],tm=S.bandT;                       // tm[j] = เดือนที่ของจุด j
+  const labels=tm.map(t=>t);
+  const col=(i)=>b.map(x=>Math.round(x[i]));
+  const TEAL='#2dd4bf';
+  const ds=[
+    {label:'P95',data:col(4),borderColor:'rgba(45,212,191,.35)',borderWidth:1,backgroundColor:'rgba(45,212,191,.14)',fill:'+1',pointRadius:0,tension:.25},
+    {label:'P5',data:col(0),borderColor:'rgba(45,212,191,.35)',borderWidth:1,fill:false,pointRadius:0,tension:.25},
+    {label:'P75',data:col(3),borderColor:'transparent',borderWidth:0,backgroundColor:'rgba(45,212,191,.30)',fill:'+1',pointRadius:0,tension:.25},
+    {label:'P25',data:col(1),borderColor:'transparent',borderWidth:0,fill:false,pointRadius:0,tension:.25},
+    {label:'P50',data:col(2),borderColor:TEAL,borderWidth:2.5,fill:false,pointRadius:0,pointHoverRadius:4,tension:.25},
+    {label:'เงินที่ใส่',data:tm.map(t=>Math.round(S.V0+S.monthly*t)),borderColor:'#8aa0b8',borderDash:[5,4],borderWidth:1.5,fill:false,pointRadius:0,tension:0},
+  ];
+  for(const n of S.names)if(n!==k)ds.push({label:'P50 '+_mcShort(n),data:S.band[n].map(x=>Math.round(x[2])),borderColor:'rgba(226,232,240,.45)',borderDash:[2,3],borderWidth:1.5,fill:false,pointRadius:0,tension:.25,_other:true});
+  const lastB=b[b.length-1];
+  const yrs=S.months/12;
+  const narrow=(cv.parentElement&&cv.parentElement.clientWidth||800)<520;   // มือถือ: ป้ายปลายเส้นเฉพาะ P95/P50/P5 ให้กราฟมีที่
+  mcChart=new Chart(cv.getContext('2d'),{type:'line',data:{labels,datasets:ds},plugins:[_mcEndLabels],
+    options:{responsive:true,maintainAspectRatio:false,animation:false,layout:{padding:{right:narrow?66:96,top:6}},
+      interaction:{mode:'index',intersect:false},
+      plugins:{legend:{display:false},
+        mcEndLabels:{items:[{v:lastB[4],t:'P95 '+_mcFmtB(lastB[4]),c:'#9fb3c8'},{v:lastB[2],t:'P50 '+_mcFmtB(lastB[2]),c:'#e8f4ff'},{v:lastB[0],t:'P5 '+_mcFmtB(lastB[0]),c:'#9fb3c8'}]
+          
+          .concat((narrow?[]:S.names.filter(n=>n!==k)).map(n=>{const v=S.band[n][S.band[n].length-1][2];return{v,t:_mcShort(n).replace('พอร์ตปัจจุบัน','พอร์ต')+' '+_mcFmtB(v),c:'rgba(226,232,240,.5)'};}))},
+        tooltip:{backgroundColor:'rgba(10,18,30,.95)',borderColor:'rgba(45,212,191,.35)',borderWidth:1,padding:10,titleColor:'#e8f4ff',bodyColor:'#c8d6e5',displayColors:false,
+          itemSort:(a,b)=>b.parsed.y-a.parsed.y,
+          callbacks:{title:c=>{const t=tm[c[0].dataIndex];return t===0?'วันนี้':'ปีที่ '+Math.floor(t/12)+(t%12?' เดือน '+(t%12):'')+' ('+_mcShort(k)+')';},
+            label:c=>' '+c.dataset.label+': ฿'+c.parsed.y.toLocaleString()}}},
+      scales:{
+        x:{type:'linear',min:0,max:S.months,grid:{color:'rgba(255,255,255,.04)',drawTicks:false},border:{display:false},
+          ticks:{color:'#6b7f95',font:{size:11},maxRotation:0,stepSize:yrs<=3?6:12,padding:6,callback:v=>v===0?'วันนี้':(v%12===0?'ปี '+(v/12):'')}},
+        y:{grid:{color:'rgba(255,255,255,.06)',drawTicks:false},border:{display:false},ticks:{color:'#6b7f95',font:{size:11},padding:8,maxTicksLimit:6,callback:v=>_mcFmtB(v)}}}}});
+  // x เป็นแกนตัวเลข (เดือน) → data ต้องเป็นจุด {x,y}
+  for(const d of mcChart.data.datasets)d.data=d.data.map((y,j)=>({x:tm[j],y}));
+  mcChart.update('none');
 }
+
 
 function switchTab(id, btn) {
   document.querySelectorAll('.tab-panel').forEach(p=>p.classList.remove('active'));
@@ -7748,6 +7818,13 @@ function renderFsChart(chartKey){
 const CHANGELOG_DATA = {
   sim: [
     {date:'2026-12-07 · v31', groups:[
+      {title:'🎨 กราฟ Monte Carlo ใหม่ + ส่วนหัวไม่ล้นจอ', items:[
+        '<b>กราฟกรวยสีเดียว</b> (เดิม 5 เส้นแดง/เขียว/เหลืองปนกัน + legend 6 ช่องเล็กๆ + ป้ายแกนเอียง) → แถบเข้ม = ครึ่งหนึ่งของเส้นทาง (P25–P75) · แถบอ่อน = 90% (P5–P95) · เส้นทึบ = กลาง (P50) · เส้นประเทา = เงินที่ใส่สะสม · legend อธิบายเป็นภาษาคน',
+        '<b>ป้ายค่าที่ปลายเส้น</b> P95 / P50 / P5 + P50 ของแผนอื่น (เส้นจุดจางๆ) อ่านผลปลายทางได้ทันทีโดยไม่ต้อง hover · ป้ายไม่ทับกัน · มือถือโชว์แค่ P95/P50/P5 ให้กราฟมีที่',
+        '<b>เลือกดูกรวยของแผนไหนก็ได้</b> (ปุ่มเหนือกราฟ · เดิมเห็นได้แค่แผนแรก) — เก็บกรวยทุกแผน (≤3 ปีรายเดือน, ยาวกว่านั้นทุก 3 เดือน) เวลารวมยัง ~1 วินาทีที่ 10,000 เส้นทาง 10 ปี',
+        'แกน X เป็น วันนี้ / ปี 1 / ปี 2… ไม่เอียง · แกน Y เป็น ฿k / ฿M · tooltip บอก ปีที่/เดือน และเรียงค่ามาก→น้อย · กราฟสูงขึ้น 240→320px',
+        '<b>ส่วนหัวล้นจอ</b> (มีอยู่แล้วตั้งแต่ v30 ตอนโหลดข้อมูลเสร็จ แล้วแย่ลงเมื่อเพิ่มแท็บที่ 4 → ทั้งหน้าเลื่อนแนวนอนได้ที่จอ ~1000px) → จอกว้างให้ส่วนหัวกว้างได้ 1160px · จอ ≤1100px แถวแท็บลงบรรทัดใหม่เต็มความกว้าง · ซ่อนเวลาอัปเดตบนหัวเมื่อจอ ≤1240px'
+      ]},
       {title:'🐞 ตรวจ bug รอบแรก — แก้ 6 จุด (พิสูจน์ด้วยข้อมูลจริงก่อนแก้ + เพิ่ม test กันย้อนกลับ 11 ข้อ)', items:[
         '<b>★ Forward engine: FRED ดึงไม่ได้ = บันทึก NEUTRAL เงียบๆ ถาวร</b> · ทดสอบให้ไม่มี FRED เลย → ทุกวันเป็น NEUTRAL และ errors ว่าง · log เป็น append-only จึงแก้ย้อนไม่ได้ → <b>แก้:</b> ด่านตรวจ DGS10 / HY OAS / DXY / WALCL / DFII10 ต้องมี ≥61 จุดและไม่เก่ากว่า NAV เกิน 14 วัน ไม่ผ่าน = หยุดทั้งรอบ ไม่แตะ log (Actions ขึ้นแดง รอบหน้าลองใหม่) · ดึง fredgraph ลองซ้ำ 3 ครั้ง',
         '<b>★ Forward engine: NAV หาย 1 วัน = ผลตอบแทน 2 วันหาย</b> · ลบ NAV A75 ช่องเดียว → ผลเดือน พ.ย. คลาด 1.15 จุด (0.9756 แทน 0.9870) · <b>แก้:</b> เทียบ NAV ล่าสุดที่มีจริงของกองนั้น · ถ้าวันล่าสุดใน log หายจากชีต = แจ้ง error ชัดๆ',
