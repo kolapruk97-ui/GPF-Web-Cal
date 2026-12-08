@@ -4,7 +4,11 @@
 name: forward-test
 on:
   schedule:
-    - cron: '30 8 * * 1-5'   # 15:30 Asia/Bangkok, after the Apps Script NAV update (13:00-14:00)
+    # GPF posts NAV ~10:00 (deposit days also ~12:00); the sheet picks it up ~13:00 Bangkok.
+    # GitHub may start scheduled runs hours late or skip them, so run twice; the engine is
+    # append-only, a second run on the same data adds nothing. Odd minutes avoid the :00 rush.
+    - cron: '23 7 * * 1-5'   # 14:23 Asia/Bangkok
+    - cron: '53 10 * * 1-5'  # 17:53 Asia/Bangkok (backup)
   workflow_dispatch:
 permissions:
   contents: write
