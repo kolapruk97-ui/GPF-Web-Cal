@@ -971,8 +971,8 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
       </div>
     </div>
     <div class="tab-nav">
-      <button class="tab-btn signal-tab active" onclick="switchTab('signal',this)">📡 Signal</button>
-      <button class="tab-btn port-tab"          onclick="switchTab('portfolio',this)">💼 Portfolio</button>
+      <button class="tab-btn signal-tab" onclick="switchTab('signal',this)">📡 Signal</button>
+      <button class="tab-btn port-tab active"   onclick="switchTab('portfolio',this)">💼 Portfolio</button>
       <button class="tab-btn nav-tab"           onclick="switchTab('nav',this)">📊 NAV Analysis</button>
       <button class="tab-btn sim-tab"           onclick="switchTab('sim',this)">🧪 Simulation</button>
     </div>
@@ -1043,7 +1043,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
 <!-- ================================================================
      SIGNAL TAB
      ================================================================ -->
-<div class="tab-panel active" id="tab-signal">
+<div class="tab-panel" id="tab-signal">
 <div class="sig-wrap">
 
 <!-- Auto-sync status -->
@@ -1263,7 +1263,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
 <!-- ================================================================
      PORTFOLIO TAB (kept from v18)
      ================================================================ -->
-<div class="tab-panel" id="tab-portfolio">
+<div class="tab-panel active" id="tab-portfolio">
 <div class="port-wrap">
   <div class="port-loading" id="port-loading">
     <div class="pspinner"></div>
@@ -7873,6 +7873,11 @@ const CHANGELOG_DATA = {
     ]}
   ],
   port: [
+    {date:'2026-12-08 · v31', groups:[
+      {title:'แท็บเริ่มต้นเป็น Portfolio', items:[
+        'เปิดแอปแล้วเข้าแท็บ <b>💼 Portfolio</b> ทันที (เดิม 📡 Signal) — แผงตั้งค่าแหล่งข้อมูลอยู่นอกแท็บ ยังเห็นเหมือนเดิม · ตัวเลข/สัญญาณไม่เปลี่ยน'
+      ]}
+    ]},
     {date:'2026-12-07 · v31', groups:[
       {title:'★ V.31 เริ่มต้น (Phase 0 ของแท็บ Simulation) — สัญญาณ/ตัวเลขเหมือน v30 ทุกตัว', items:[
         '<b>ไฟล์ใหม่</b> <code>GPF_LiveTrade_v31.html</code> (ALGO <code>v7.31</code>) · v30 เก็บเป็น baseline · logic สัญญาณไม่เปลี่ยน',
