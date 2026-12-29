@@ -1134,7 +1134,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
       <div>
         <label>มูลค่าตอน Switch เข้า (บาท)</label>
         <input type="number" id="position-entry-value" step="1">
-        <div class="field-note">NAV ณ วันเริ่มถือ</div>
+        <div class="field-note">หน่วยที่ถือวันนี้ × NAV วันเปลี่ยนแผน</div>
       </div>
       <div>
         <label>มูลค่าปัจจุบัน (บาท)</label>
@@ -1610,7 +1610,7 @@ const FRED_META = {
   T10Y3M:      {role:'curve',    label:'Yield Curve 10Y-3M',unit:'%',
     desc:'ส่วนต่าง yield 10 ปี vs 3 เดือน — สัญญาณ recession',
     impact:'ติดลบ (inverted) = ตลาดคาด recession, บวก = เศรษฐกิจปกติ'},
-  WALCL:       {role:'liquidity',label:'Fed Balance Sheet',  unit:'$B',
+  WALCL:       {role:'liquidity',label:'Fed Balance Sheet',  unit:'$M',
     desc:'งบดุล Fed — สภาพคล่องในระบบ — Confirmation factor',
     impact:'เพิ่ม > +0.3%/20d = confirm RISK_ON (QE), ลด < -0.3% = confirm RISK_OFF (QT)'},
   NFCI:        {role:'risk',     label:'NFCI Risk Index',   unit:'idx',
@@ -2732,7 +2732,12 @@ function makeDecisionV29(v29Signals, currentPlan, quotaUsed, quotaTotal, current
   let action, reason;
   if (regime === 'RISK_OFF' && isMaterialChange) {
     action = quotaRemain > 0 ? 'EXIT_CRISIS' : 'HOLD';
-    reason = 'RISK_OFF regime: credit stress + rising yields (diff ' + (maxDiff*100).toFixed(0) + '%)';
+    // สาเหตุอ่านจากผล regime จริง (yield ลง = เงินหนีเข้า bond = risk off)
+    const st = (latest.regimeResult && latest.regimeResult.steps) || {}, why = [];
+    if (st.bondChg != null && st.bondChg < -0.10) why.push('10Y yield falling ' + st.bondChg.toFixed(2));
+    if (st.credit) why.push('credit ' + st.credit);
+    reason = 'RISK_OFF regime' + (why.length ? ': ' + why.join(' + ') : '') + ' (diff ' + (maxDiff*100).toFixed(0) + '%)'
+      + (quotaRemain > 0 ? '' : ' — would switch to ' + menuName + ' but quota exhausted');
   } else if (isMaterialChange && quotaRemain > 0) {
     action = 'SWITCH';
     const presetLbl = latest.bestPreset ? latest.bestPreset : bestFund;
@@ -2760,6 +2765,8 @@ function makeDecisionV29(v29Signals, currentPlan, quotaUsed, quotaTotal, current
     targetAlloc: roundedAlloc,
     targetPlan,
     currentPlan,
+    currentAlloc: curAlloc,                                  // แผนที่ถือจริง (กล่องคำแนะนำใช้แสดง "ปัจจุบัน")
+    blockedByQuota: isMaterialChange && quotaRemain <= 0,    // อยากเปลี่ยนแต่ quota หมด
   };
 }
 
@@ -4479,7 +4486,10 @@ async function runSignal(){
 // ================================================================
 //  RENDER — Signal Results
 // ================================================================
+// action ที่ต้องกดเปลี่ยนแผนจริง — ใช้ร่วมกันทั้งกล่องคำแนะนำและขั้นตอนในแอป กบข
+const SWITCH_ACTIONS=new Set(['SWITCH','EXIT_CRISIS','ACCEL_TP_ROTATE','ACCEL_TP_DEF','ENTER','ENTER_MODERATE','TRAIL_DEF','TRAIL_ROTATE','DD_DEF','TIME_DECAY_ROTATE','TIME_DECAY_DEF','VEL_REVERSAL_ROTATE','VEL_REVERSAL_DEF','VETO_CRASH_EXIT']);
 const ACTION_MAP={
+  'EXIT_CRISIS':{cls:'critical',label:'🔴 EXIT CRISIS — เปลี่ยนแผน (RISK_OFF)'},
   'SWITCH':{cls:'action',label:'✅ SWITCH — เปลี่ยนแผน'},
   'ACCEL_TP_ROTATE':{cls:'action',label:'🎯 ACCEL TP — Lock กำไร + Rotate'},
   'ACCEL_TP_DEF':{cls:'action',label:'🎯 ACCEL TP — Lock กำไร → Defensive'},
@@ -4603,17 +4613,24 @@ function renderDecision(d){
   el('banner-meta').textContent=meta;
 
   const row=el('target-row');row.innerHTML='';
-  if(d.targetAlloc&&Object.keys(d.targetAlloc).length){
-    const isAct=['SWITCH','ACCEL_TP_ROTATE','ACCEL_TP_DEF','ENTER','ENTER_MODERATE','TRAIL_DEF','TRAIL_ROTATE','DD_DEF','TIME_DECAY_ROTATE','TIME_DECAY_DEF','VEL_REVERSAL_ROTATE','VEL_REVERSAL_DEF','VETO_CRASH_EXIT'].includes(d.action);
-    const lbl=document.createElement('span');lbl.className='target-label';
-    lbl.textContent=isAct?'⟶ เปลี่ยนเป็น: '+d.targetMenu:'ปัจจุบัน: '+(d.targetMenu||'—');
+  const addRow=(label,alloc,isNew)=>{
+    const lbl=document.createElement('span');lbl.className='target-label';lbl.textContent=label;
     row.appendChild(lbl);
-    Object.entries(d.targetAlloc).sort((a,b)=>b[1]-a[1]).forEach(([k,v])=>{
+    Object.entries(alloc).sort((a,b)=>b[1]-a[1]).forEach(([k,v])=>{
       const pill=document.createElement('span');
-      pill.className='tpill'+(isAct?' new':'');
+      pill.className='tpill'+(isNew?' new':'');
       pill.textContent=k+': '+(v*100).toFixed(0)+'%';
       row.appendChild(pill);
     });
+  };
+  const target=d.targetAlloc||{};
+  if(SWITCH_ACTIONS.has(d.action)){
+    if(Object.keys(target).length)addRow('⟶ เปลี่ยนเป็น: '+d.targetMenu,target,true);
+  }else{
+    // HOLD: "ปัจจุบัน" = แผนที่ถือจริง ไม่ใช่แผนเป้าหมายของสัญญาณ
+    const cur=d.currentAlloc||target;
+    addRow('ปัจจุบัน: '+(_allocLabel(cur)||'—'),cur,false);
+    if(d.blockedByQuota)addRow('เป้าหมายของสัญญาณ (quota หมด ยังเปลี่ยนไม่ได้): '+d.targetMenu,target,false);
   }
 }
 
@@ -4690,7 +4707,7 @@ function autoUpdatePeak(){
 
 function renderAppInstr(d){
   const box=el('app-instr-box');
-  const isActionable = ['SWITCH','ACCEL_TP_ROTATE','ACCEL_TP_DEF','ENTER','ENTER_MODERATE','TRAIL_DEF','TRAIL_ROTATE','DD_DEF','TIME_DECAY_ROTATE','TIME_DECAY_DEF','VEL_REVERSAL_ROTATE','VEL_REVERSAL_DEF'].includes(d.action);
+  const isActionable = SWITCH_ACTIONS.has(d.action);
   if(!isActionable){box.style.display='none';return;}
   box.style.display='block';
   const alloc=d.targetAlloc;
@@ -5060,11 +5077,10 @@ function calcAnalytics(hold,nav,tx){
   const ln=nav[nav.length-1],pn=nav[nav.length-2];
   const portSeries=[];
   const txSorted=[...tx].sort((a,b)=>a.date-b.date);
-  const txDateSet=new Set(tx.map(t=>t.date.toDateString()));
   for(const n of nav){
     const u={};for(const t of txSorted){if(t.date>n.date)break;for(const[f,a]of Object.entries(t.amounts))u[f]=(u[f]||0)+a.u;}
     let val=0;for(const[f,un]of Object.entries(u)){if(Math.abs(un)<0.0001)continue;const nv=n.funds[f];if(nv)val+=un*nv;}
-    if(val>0||portSeries.length>0)portSeries.push({date:n.date,val,hasTx:txDateSet.has(n.date.toDateString())});
+    if(val>0||portSeries.length>0)portSeries.push({date:n.date,val});
   }
   let tot=0,prev=0;
   for(const[f,u]of Object.entries(hold)){const nv=ln?.funds[f];if(nv)tot+=u*nv;const pv=pn?.funds[f];if(pv)prev+=u*pv;}
@@ -5106,7 +5122,12 @@ function calcAnalytics(hold,nav,tx){
   const retBase=cost+carryGain;   // ฐานคิดผลตอบแทนต่อปี: ยอดยกมานับตามมูลค่าตลาด
   const cagr=(yearsHeld>0&&retBase>0&&tot>0)?(Math.pow(tot/retBase,1/yearsHeld)-1)*100:null;
   const dailyRet=[];
-  for(let i=1;i<portSeries.length;i++){const prev2=portSeries[i-1],cur=portSeries[i];if(cur.hasTx)continue;if(prev2.val>0)dailyRet.push({r:(cur.val-prev2.val)/prev2.val*100,date:cur.date,chg:cur.val-prev2.val});}
+  // ผลตอบแทนรายวันแบบ TWR (หักเงินนำส่งของวันนั้น) ครบทุกวัน — เดิมข้ามวันที่มีเงินเข้า/เปลี่ยนแผน ทำให้ Sharpe/Sortino/Vol/Win Rate คลาด
+  for(let i=1;i<portSeries.length;i++){
+    const prev2=portSeries[i-1],cur=portSeries[i];if(!(prev2.val>0))continue;
+    const chg=cur.val-(dep.at(cur.date)-dep.at(prev2.date))-prev2.val;
+    dailyRet.push({r:chg/prev2.val*100,date:cur.date,chg});
+  }
   const rets=dailyRet.map(d=>d.r);
   const avgRet=rets.length>0?rets.reduce((a,b)=>a+b,0)/rets.length:0;
   const variance=rets.length>1?rets.reduce((a,b)=>a+(b-avgRet)**2,0)/(rets.length-1):0;
@@ -5125,8 +5146,10 @@ function calcAnalytics(hold,nav,tx){
   const winDays=rets.filter(r=>r>0).length;
   const winRate=rets.length>0?winDays/rets.length*100:0;
   const txDeposits=tx.filter(t=>t.type==='เงินนำส่ง');
-  // avgMonthly: cash deposits only (not carry-in) — reflects DCA behavior
-  const avgMonthly=dep.rows.length>0?dep.total/dep.rows.length:0;
+  // avgMonthly: เงินนำส่งจริงเท่านั้น — ไม่นับแถวยอดยกมา (เงินต้นสะสมหลายปีในแถวเดียว)
+  const _carryTx=new Set(carryIn.map(c=>c.tx));
+  const cashDeposits=txDeposits.filter(t=>!_carryTx.has(t));
+  const avgMonthly=cashDeposits.length>0?cashDeposits.reduce((s,t)=>s+_depositOf(t),0)/cashDeposits.length:0;
   const lastTx=[...tx].reverse().find(t=>t.plan);
   // IRR (Money-Weighted Return): solve for r where NPV of cash flows + final value = 0
   // Cash flows: deposits (negative outflows from investor's perspective), final port value (positive)
@@ -5139,7 +5162,7 @@ function calcAnalytics(hold,nav,tx){
   // Assume 20% marginal rate as approximation. taxSaved = sum of member contributions × 20%
   const memberDeductible=txDeposits.reduce((s,t)=>s+(t.accum||0)+(t.extra||0),0);
   const taxSaved=memberDeductible*0.20;
-  return{tot,prev,cost,pnl,pp,dc,dp,navDt:ln?.date?fDt(ln.date):'-',maxDD,ddEnd,peakValue,peakDate,peakProfit,peakProfitDate,peakProfitValue,peakProfitCost,cagr,carryValue,yearsHeld,daysHeld,annVol,sharpe,sortino,calmar,irr,taxSaved,memberDeductible,winRate,winDays,totalDays:rets.length,bestDay,worstDay,avgMonthly,txCount:txDeposits.length,currentPlan:_currentPlanFromHold(hold,ln)||lastTx?.plan||'-',startDate,portSeries};
+  return{tot,prev,cost,pnl,pp,dc,dp,navDt:ln?.date?fDt(ln.date):'-',maxDD,ddEnd,peakValue,peakDate,peakProfit,peakProfitDate,peakProfitValue,peakProfitCost,cagr,carryValue,yearsHeld,daysHeld,annVol,sharpe,sortino,calmar,irr,taxSaved,memberDeductible,winRate,winDays,totalDays:rets.length,bestDay,worstDay,avgMonthly,txCount:cashDeposits.length,currentPlan:_currentPlanFromHold(hold,ln)||lastTx?.plan||'-',startDate,portSeries};
 }
 // IRR via Newton-Raphson with bisection fallback. cashFlows: [{date, amount}] (deposits negative).
 // Returns annualized %, or null if no convergence.
@@ -5280,6 +5303,10 @@ function applyAutoSync(analytics,hold){
     const lastRebal=rebalTx[rebalTx.length-1].date;
     const fmtIso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
     el('last-rebal').value=fmtIso(lastRebal);
+  }else{
+    // พอร์ตที่ไม่เคยเปลี่ยนแผน: ล้างค่าที่จำจากพอร์ต/ครั้งก่อน ไม่งั้นการ์ด Position ใช้วันเปลี่ยนแผนของคนอื่น
+    el('last-rebal').value='';
+    const e0=el('position-entry-value');if(e0)e0.value='';
   }
   const nowYear=new Date().getFullYear();
   const rebalDatesThisYear=new Set(rebalTx.filter(t=>t.date.getFullYear()===nowYear).map(t=>t.date.toDateString()));
@@ -5354,7 +5381,8 @@ function applyAutoSync(analytics,hold){
         break;
       }
     }
-    if(entryVal > 0 && !entryEl.value) entryEl.value = Math.round(entryVal);
+    // คำนวณใหม่ทุกครั้งที่โหลด — เดิมเติมเฉพาะตอนช่องว่าง ค่าเก่าจึงค้างหลังเงินเข้า/เปลี่ยนแผน
+    if(entryVal > 0) entryEl.value = Math.round(entryVal);
   }
   // Peak auto-update
   autoUpdatePeak();
@@ -5366,7 +5394,7 @@ function renderPortCards(hold,a){
   const co=v=>v>0?'var(--green)':v<0?'var(--red)':'var(--t2)';
   const row1=[
     {l:'มูลค่า Portfolio',v:'฿'+fmt(a.tot,2),s:'ณ '+a.navDt,c:'cg',clr:'var(--gold)'},
-    {l:'เงินลงทุนสะสม',v:'฿'+fmt(a.cost,2),s:a.txCount+' ครั้ง · เฉลี่ย ฿'+fmt(a.avgMonthly,2),c:'ct',clr:'var(--teal)'},
+    {l:'เงินลงทุนสะสม',v:'฿'+fmt(a.cost,2),s:(a.carryValue>0?'ยอดยกมา + ':'')+a.txCount+' ครั้ง · เฉลี่ย ฿'+fmt(a.avgMonthly,2),c:'ct',clr:'var(--teal)'},
     {l:'กำไร/ขาดทุน (฿)',v:fmtS(a.pnl),s:fmtS(a.pp)+'%',c:a.pnl>=0?'cG':'cr',clr:co(a.pnl)},
     {l:'% ผลตอบแทน',v:fmtS(a.pp)+'%',s:'เทียบต้นทุนรวม',c:a.pp>=0?'cG':'cr',clr:co(a.pp)},
     {l:'เปลี่ยนแปลง 1 วัน',v:fmtS(a.dc),s:fmtS(a.dp)+'%',c:a.dc>=0?'cG':'cr',clr:co(a.dc)},
@@ -7900,6 +7928,14 @@ const CHANGELOG_DATA = {
   ],
   port: [
     {date:'2026-12-29 · v31', groups:[
+      {title:'Sharpe / Sortino / Volatility / Win Rate นับครบทุกวัน', items:[
+        '<b>ปัญหา:</b> สถิติรายวันข้ามทุกวันที่มีเงินเข้าหรือเปลี่ยนแผน → ผลตอบแทนของวันนั้นหายไป ค่าคลาด',
+        '<b>แก้:</b> ใช้ผลตอบแทนรายวันแบบ TWR (หักเงินนำส่งของวันนั้น) ครบทุกวัน ฐานเดียวกับ Max DD และ P&amp;L Annual · Best/Worst Day ใช้ชุดเดียวกัน · มูลค่า กำไร IRR CAGR Max DD ไม่เปลี่ยน'
+      ]},
+      {title:'เงินนำส่งเฉลี่ยไม่นับแถวยอดยกมา', items:[
+        '<b>ปัญหา:</b> การ์ดเงินลงทุนสะสมหารเฉลี่ยรวมแถว <code>ยอดยกมา</code> → เฉลี่ยต่อครั้งสูงเกินจริง',
+        '<b>แก้:</b> เฉลี่ยเฉพาะเงินนำส่งจริง และการ์ดเขียน &quot;ยอดยกมา + N ครั้ง&quot; · พอร์ตที่ไม่มีแถวยอดยกมาได้ค่าเดิม'
+      ]},
       {title:'IRR / CAGR / Calmar รองรับแถว "ยอดยกมา"', items:[
         '<b>ปัญหา:</b> พอร์ตที่เอกสารไม่ครอบคลุมตั้งแต่เริ่มเป็นสมาชิกมีแถว <code>ยอดยกมา</code> ซึ่งแอปนับเป็นเงินต้นที่เพิ่งฝากวันนั้น → กำไรที่สะสมมาก่อนหน้าถูกอัดเข้าช่วงที่มีข้อมูล ผลตอบแทนต่อปีสูงเกินจริงหลายเท่า',
         '<b>แก้:</b> เพิ่ม <code>calcCarryIn()</code> — แถว <code>เงินนำส่ง</code> ที่หมายเหตุมีคำว่า <code>ยอดยกมา</code> ใช้มูลค่าตลาด (หน่วย × NAV วันนั้น) เป็นจุดตั้งต้นของ IRR, CAGR และ Calmar · การ์ดบอกว่าใช้ยอดยกมา',
@@ -8272,6 +8308,20 @@ const CHANGELOG_DATA = {
     ]}
   ],
   signal: [
+    {date:'2026-12-29 · v31', groups:[
+      {title:'กล่องคำแนะนำบอกแผนที่ถือจริง + รองรับสัญญาณวิกฤต', items:[
+        '<b>ปัญหา:</b> ตอน HOLD คำว่า &quot;ปัจจุบัน&quot; แสดงแผนเป้าหมายของสัญญาณ ไม่ใช่แผนที่ถืออยู่ · สัญญาณ <code>EXIT_CRISIS</code> ก็ขึ้น &quot;ปัจจุบัน&quot; และไม่แสดงขั้นตอนที่ต้องกดในแอป กบข',
+        '<b>แก้:</b> &quot;ปัจจุบัน&quot; = สัดส่วนที่ถือจริง · quota หมดจะแสดงเป้าหมายของสัญญาณแยกอีกบรรทัด · <code>EXIT_CRISIS</code> ขึ้น &quot;เปลี่ยนเป็น&quot; พร้อมขั้นตอน',
+        'เหตุผลของ RISK_OFF อ่านจากผล regime จริง (yield ลง / credit) แทนข้อความตายตัวที่เขียนว่า yield ขึ้น · <b>การคำนวณสัญญาณไม่เปลี่ยน</b>'
+      ]},
+      {title:'การ์ด Position ไม่ค้างค่าเก่า', items:[
+        '<b>ปัญหา:</b> Entry เติมเฉพาะตอนช่องว่างแล้วจำไว้ในเบราว์เซอร์ → หลังเงินเข้าหรือเปลี่ยนแผน Entry และ Current ค้าง',
+        '<b>แก้:</b> โหมด Auto คำนวณใหม่ทุกครั้งที่โหลด · พอร์ตที่ไม่เคยเปลี่ยนแผนล้างค่าที่ค้าง · % ผลตอบแทนสูตรเดิม'
+      ]},
+      {title:'หน่วยของการ์ด FRED', items:[
+        'HY / IG OAS แสดงเป็น bp จริง (3.53% = 353bp เดิมขึ้น 4bp) · งบดุล Fed เป็นล้านล้านดอลลาร์ (6.76T เดิมขึ้น 6758.1T) · ส่วนต่าง 20 วันใช้หน่วยเดียวกัน · regime ใช้ค่าดิบอยู่แล้ว ไม่ได้รับผลกระทบ'
+      ]}
+    ]},
     {date:'2026-08-25 · v30', groups:[
       {title:'★★ เลิกพึ่ง CORS proxy — ตัวบล็อกคือ CSP ของแอปเอง ไม่ใช่ CORS', items:[
         '<b>★★ ข้อสรุปเดิมผิด</b> — เคยสรุปว่า "Google published-CSV ดึงตรงจาก browser ไม่ได้เพราะ CORS" จึงต้องพึ่ง <code>corsproxy.io</code> ทั้ง NAV/TX/FRED · ความจริง: <code>docs.google.com/.../pub?output=csv</code> <b>302 redirect ไป <code>*.googleusercontent.com</code></b> ซึ่ง<b>ไม่อยู่ใน CSP allowlist ของหน้าเว็บเอง</b> → เบราว์เซอร์ตัดทิ้งตั้งแต่ก่อนถึงขั้นเช็ค CORS แล้วโยน <code>TypeError: Failed to fetch</code> ซึ่งหน้าตาเหมือน CORS error เป๊ะ · ปลายทางส่ง <code>Access-Control-Allow-Origin: *</code> มาตลอด ดึงตรงได้อยู่แล้ว',
@@ -8516,11 +8566,18 @@ function renderFredDashboard(decision) {
   function fmtVal(v, unit) {
     if (v === null || v === undefined) return '<span style="color:var(--t3)">N/A</span>';
     if (unit === '%')   return v.toFixed(2) + '%';
-    if (unit === 'bp')  return v.toFixed(0) + 'bp';
-    if (unit === '$B')  return (v/1000).toFixed(1) + 'T';
+    if (unit === 'bp')  return (v*100).toFixed(0) + 'bp';      // FRED ให้ OAS เป็น % (3.53 = 353bp)
+    if (unit === '$M')  return (v/1e6).toFixed(2) + 'T';        // WALCL = ล้านดอลลาร์
+    if (unit === '$B')  return (v/1000).toFixed(1) + 'T';       // สินเชื่อธนาคาร = พันล้านดอลลาร์
     if (unit === 'idx') return v.toFixed(2);
     if (unit === '$/b') return '$' + v.toFixed(1);
     return v.toFixed(2);
+  }
+
+  // ส่วนต่าง 20 วัน ในหน่วยเดียวกับค่าบนการ์ด
+  function fmtChg(c, unit) {
+    const t = unit === 'bp' ? (c*100).toFixed(0) + 'bp' : unit === '$M' ? (c/1000).toFixed(0) + 'B' : unit === '$B' ? c.toFixed(0) + 'B' : c.toFixed(2);
+    return (c >= 0 ? '+' : '') + t;
   }
 
   const rr = decision.regimeResult || {};
@@ -8540,7 +8597,7 @@ function renderFredDashboard(decision) {
     const v20 = prevVal(sid, 20);
     const v60 = prevVal(sid, 60);
     const chg = (v !== null && v20 !== null) ? v - v20 : null;
-    const chgStr = chg !== null ? (chg >= 0 ? '+' : '') + chg.toFixed(2) : '';
+    const chgStr = chg !== null ? fmtChg(chg, meta.unit) : '';
     const chgCls = chg === null ? 'neu' : chg > 0.001 ? 'pos' : chg < -0.001 ? 'neg' : 'neu';
     const arrow = chg === null ? '' : chg > 0.001 ? ' ↑' : chg < -0.001 ? ' ↓' : ' →';
     const roleStr = meta.role || 'risk';
