@@ -4958,6 +4958,10 @@ function calcBHSeries(alloc,l,entryDate){
   if(!deps.length)return null;
   // Cumulative deposit totals across full history (used as `invested` base — same denominator as Port)
   const depCumTotal=[];{let s=0;for(const t of deps){s+=_depositOf(t);depCumTotal.push({date:t.date,s});}}
+  // เงินที่ Sim เอาไปซื้อแผน: ยอดยกมาใช้มูลค่าตลาด (ก้อนที่มีจริงวันนั้น) · แถวอื่น = เงินนำส่ง
+  // invested ยังเป็นเงินต้นสะสมเหมือน Port → กำไรของ Sim กับ Port เทียบกันได้
+  const _carry=new Map(calcCarryIn(NAV_PORT,TX_PORT).map(c=>[c.tx,c.value]));
+  const _buyOf=t=>_carry.get(t)??_depositOf(t);
   const _depTotalAtOrBefore=(d)=>{let s=0;for(const x of depCumTotal){if(x.date>d)break;s=x.s;}return s;};
   // ★ กองที่ NAV เริ่มหลังเงินนำส่งงวดแรก (เช่น Shariah เริ่ม 11 ธ.ค. 68) — เดิมเงินนำส่งก่อนมี NAV
   //   ถูกทิ้งเงียบๆ แต่ invested ยังนับ → Sim ขาดทุนปลอม −89,957฿ · แก้: เลื่อนจุดเริ่มเป็นวันที่ทุกกองมี NAV
@@ -5000,7 +5004,7 @@ function calcBHSeries(alloc,l,entryDate){
       for(const f of funds){
         const w=alloc[f];if(!w)continue;
         const nv=_navOnOrBefore(navByFund[f],f,t.date);
-        if(nv&&nv>0)cumU[f]+=_depositOf(t)*w/nv;
+        if(nv&&nv>0)cumU[f]+=_buyOf(t)*w/nv;
       }
       depCum.push({date:t.date,u:Object.assign({},cumU)});
     }
@@ -5012,7 +5016,7 @@ function calcBHSeries(alloc,l,entryDate){
       for(const f of funds){
         const w=alloc[f];if(!w)continue;
         const nv=_navOnOrBefore(navByFund[f],f,t.date);
-        if(nv&&nv>0)cumU[f]+=_depositOf(t)*w/nv;
+        if(nv&&nv>0)cumU[f]+=_buyOf(t)*w/nv;
       }
       depCum.push({date:t.date,u:Object.assign({},cumU)});
     }
@@ -5033,6 +5037,24 @@ function calcBHSeries(alloc,l,entryDate){
     invested.push(_depTotalAtOrBefore(d));
   }
   return {value,invested};
+}
+// ================================================================
+//  ยอดยกมา (หมายเหตุ "ยอดยกมา") — ส่วนต่าง มูลค่าตลาด − เงินต้น ณ วันยกมา ของแต่ละแถว
+//  แถวนี้คือพอร์ตที่มีกำไรสะสมอยู่แล้ว ไม่ใช่เงินที่เพิ่งฝากวันนั้น
+//  → ผลตอบแทนต่อปี (IRR/CAGR/Calmar) และเงินตั้งต้นของ Portfolio Sim ต้องใช้มูลค่าตลาด ไม่งั้นกำไรก่อนหน้าถูกอัดเข้าช่วงที่มีข้อมูล
+//  เงินลงทุนสะสม/กำไรบาท ยังใช้ calcDeposits() ตามเดิม · ไม่มีแถวยกมา = คืน [] (สูตรเท่าเดิม)
+// ================================================================
+function calcCarryIn(nav,tx){
+  const out=[];
+  for(const t of tx){
+    if(t.type!=='เงินนำส่ง'||!(t.note||'').includes('ยอดยกมา'))continue;
+    let row=null;for(const n of nav){if(n.date>t.date)break;row=n;}
+    if(!row)continue;
+    let value=0,ok=false;
+    for(const[f,a]of Object.entries(t.amounts)){const nv=row.funds[f];if(!nv){ok=false;break;}value+=a.u*nv;ok=true;}
+    if(ok&&value>0)out.push({tx:t,date:t.date,value,gain:value-_depositOf(t)});
+  }
+  return out;
 }
 function calcAnalytics(hold,nav,tx){
   const ln=nav[nav.length-1],pn=nav[nav.length-2];
@@ -5079,7 +5101,10 @@ function calcAnalytics(hold,nav,tx){
   const startDate=firstTx?.date;
   const daysHeld=startDate?Math.round((ln.date-startDate)/864e5):0;
   const yearsHeld=daysHeld/365;
-  const cagr=(yearsHeld>0&&cost>0&&tot>0)?(Math.pow(tot/cost,1/yearsHeld)-1)*100:null;
+  const carryIn=calcCarryIn(nav,tx);
+  const carryGain=carryIn.reduce((s,c)=>s+c.gain,0),carryValue=carryIn.reduce((s,c)=>s+c.value,0);
+  const retBase=cost+carryGain;   // ฐานคิดผลตอบแทนต่อปี: ยอดยกมานับตามมูลค่าตลาด
+  const cagr=(yearsHeld>0&&retBase>0&&tot>0)?(Math.pow(tot/retBase,1/yearsHeld)-1)*100:null;
   const dailyRet=[];
   for(let i=1;i<portSeries.length;i++){const prev2=portSeries[i-1],cur=portSeries[i];if(cur.hasTx)continue;if(prev2.val>0)dailyRet.push({r:(cur.val-prev2.val)/prev2.val*100,date:cur.date,chg:cur.val-prev2.val});}
   const rets=dailyRet.map(d=>d.r);
@@ -5107,13 +5132,14 @@ function calcAnalytics(hold,nav,tx){
   // Cash flows: deposits (negative outflows from investor's perspective), final port value (positive)
   const cashFlows=[];
   for(const r of dep.rows){cashFlows.push({date:r.date,amount:-r.amount});}
+  for(const c of carryIn){cashFlows.push({date:c.date,amount:-c.gain});}
   if(ln&&tot>0)cashFlows.push({date:ln.date,amount:tot});
   const irr=calcIRR(cashFlows);
   // Tax savings (Thai PIT): GPF deductible up to 500k/yr (or 15% of income).
   // Assume 20% marginal rate as approximation. taxSaved = sum of member contributions × 20%
   const memberDeductible=txDeposits.reduce((s,t)=>s+(t.accum||0)+(t.extra||0),0);
   const taxSaved=memberDeductible*0.20;
-  return{tot,prev,cost,pnl,pp,dc,dp,navDt:ln?.date?fDt(ln.date):'-',maxDD,ddEnd,peakValue,peakDate,peakProfit,peakProfitDate,peakProfitValue,peakProfitCost,cagr,yearsHeld,daysHeld,annVol,sharpe,sortino,calmar,irr,taxSaved,memberDeductible,winRate,winDays,totalDays:rets.length,bestDay,worstDay,avgMonthly,txCount:txDeposits.length,currentPlan:_currentPlanFromHold(hold,ln)||lastTx?.plan||'-',startDate,portSeries};
+  return{tot,prev,cost,pnl,pp,dc,dp,navDt:ln?.date?fDt(ln.date):'-',maxDD,ddEnd,peakValue,peakDate,peakProfit,peakProfitDate,peakProfitValue,peakProfitCost,cagr,carryValue,yearsHeld,daysHeld,annVol,sharpe,sortino,calmar,irr,taxSaved,memberDeductible,winRate,winDays,totalDays:rets.length,bestDay,worstDay,avgMonthly,txCount:txDeposits.length,currentPlan:_currentPlanFromHold(hold,ln)||lastTx?.plan||'-',startDate,portSeries};
 }
 // IRR via Newton-Raphson with bisection fallback. cashFlows: [{date, amount}] (deposits negative).
 // Returns annualized %, or null if no convergence.
@@ -5350,8 +5376,8 @@ function renderPortCards(hold,a){
     {l:'Peak Value',v:'฿'+fmt(a.peakValue,2),s:'ณ '+fDt(a.peakDate),c:'ca',clr:'var(--amber)'},
     {l:'Peak Profit',v:a.peakProfit!=null?fmtS(a.peakProfit)+' ฿':'-',s:(a.peakProfitCost>0?fmtS((a.peakProfit/a.peakProfitCost)*100)+'% จากต้นทุน · ':'')+fDt(a.peakProfitDate),c:a.peakProfit>=0?'cG':'cr',clr:a.peakProfit>=0?'var(--green)':'var(--red)'},
     {l:'Max Drawdown',v:fmt(a.maxDD,2)+'%',s:'ต่ำสุด ณ '+fDt(a.ddEnd),c:'cr',clr:a.maxDD<0?'var(--red)':'var(--t2)'},
-    {l:'CAGR (Simple)',v:a.cagr!=null?fmtS(a.cagr)+'%':'-',s:'(สมมติ lump sum)',c:a.cagr>=0?'cG':'cr',clr:a.cagr!=null?co(a.cagr):'var(--t2)'},
-    {l:'IRR (Money-weighted)',v:a.irr!=null?fmtS(a.irr)+'%':'-',s:'ผลตอบแทนจริง DCA',c:a.irr>=0?'cG':'cr',clr:a.irr!=null?co(a.irr):'var(--t2)'},
+    {l:'CAGR (Simple)',v:a.cagr!=null?fmtS(a.cagr)+'%':'-',s:a.carryValue>0?'lump sum · ยอดยกมา ฿'+fmt(a.carryValue,0):'(สมมติ lump sum)',c:a.cagr>=0?'cG':'cr',clr:a.cagr!=null?co(a.cagr):'var(--t2)'},
+    {l:'IRR (Money-weighted)',v:a.irr!=null?fmtS(a.irr)+'%':'-',s:a.carryValue>0?'DCA · ตั้งแต่ '+fDt(a.startDate):'ผลตอบแทนจริง DCA',c:a.irr>=0?'cG':'cr',clr:a.irr!=null?co(a.irr):'var(--t2)'},
     {l:'Volatility (ปี)',v:a.annVol>0?fmt(a.annVol,2)+'%':'-',s:'ความผันผวน Annualized',c:'cp',clr:'var(--purple)'},
     {l:'Sharpe Ratio',v:a.sharpe!=null?fmt(a.sharpe,2):'-',s:a.sharpe>=1?'ดีมาก':a.sharpe>=0.5?'ดี':'พอใช้',c:'cp',clr:'var(--purple)'},
     {l:'Sortino Ratio',v:a.sortino!=null?fmt(a.sortino,2):'-',s:'ปรับเฉพาะ downside',c:'cp',clr:'var(--purple)'},
@@ -7873,6 +7899,17 @@ const CHANGELOG_DATA = {
     ]}
   ],
   port: [
+    {date:'2026-12-29 · v31', groups:[
+      {title:'IRR / CAGR / Calmar รองรับแถว "ยอดยกมา"', items:[
+        '<b>ปัญหา:</b> พอร์ตที่เอกสารไม่ครอบคลุมตั้งแต่เริ่มเป็นสมาชิกมีแถว <code>ยอดยกมา</code> ซึ่งแอปนับเป็นเงินต้นที่เพิ่งฝากวันนั้น → กำไรที่สะสมมาก่อนหน้าถูกอัดเข้าช่วงที่มีข้อมูล ผลตอบแทนต่อปีสูงเกินจริงหลายเท่า',
+        '<b>แก้:</b> เพิ่ม <code>calcCarryIn()</code> — แถว <code>เงินนำส่ง</code> ที่หมายเหตุมีคำว่า <code>ยอดยกมา</code> ใช้มูลค่าตลาด (หน่วย × NAV วันนั้น) เป็นจุดตั้งต้นของ IRR, CAGR และ Calmar · การ์ดบอกว่าใช้ยอดยกมา',
+        'เงินลงทุนสะสม กำไร/ขาดทุน (฿) และ % เทียบต้นทุน ไม่เปลี่ยน · พอร์ตที่ไม่มีแถวยอดยกมาได้ตัวเลขเดิมทุกตัว'
+      ]},
+      {title:'Portfolio Sim เริ่มจากมูลค่าจริงของยอดยกมา', items:[
+        '<b>ปัญหา:</b> Sim โหมด <b>วันแรก</b> ซื้อแผนด้วยเงินต้นของแถว <code>ยอดยกมา</code> แทนมูลค่าที่มีจริงวันนั้น → ทุกแผนดูแย่กว่าพอร์ตจริง แม้จำลองแผนเดียวกับที่ถือ',
+        '<b>แก้:</b> <code>calcBHSeries()</code> ใช้มูลค่าตลาดจาก <code>calcCarryIn()</code> กับแถวยอดยกมา → Sim แผนที่ถืออยู่ทับเส้นพอร์ตจริง · เงินลงทุนสะสมของ Sim ยังเท่าพอร์ต · พอร์ตที่ไม่มีแถวยอดยกมาได้ผลเดิม'
+      ]}
+    ]},
     {date:'2026-12-08 · v31', groups:[
       {title:'แท็บเริ่มต้นเป็น Portfolio', items:[
         'เปิดแอปแล้วเข้าแท็บ <b>💼 Portfolio</b> ทันที (เดิม 📡 Signal) — แผงตั้งค่าแหล่งข้อมูลอยู่นอกแท็บ ยังเห็นเหมือนเดิม · ตัวเลข/สัญญาณไม่เปลี่ยน'
