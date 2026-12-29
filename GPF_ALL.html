@@ -1861,6 +1861,7 @@ function isCacheStale(cached){
   if(ageMin>30)return true;
   return false;
 }
+const _sheetSeq={};
 async function fetchSheet(sheetId,sheetName,forceRefresh){
   const url=buildCsvUrl(sheetId,sheetName);
   if(!url)throw new Error('URL หรือ Sheet ID ไม่ถูกต้อง');
@@ -1872,11 +1873,12 @@ async function fetchSheet(sheetId,sheetName,forceRefresh){
       return cached.csv;
     }
   }
+  const key=getCacheKey(sheetId,sheetName), seq=_sheetSeq[key]=(_sheetSeq[key]||0)+1;
   let text;
   try{ text=await tryFetch(url,forceRefresh); }
   catch(e){ throw new Error(e.message+' — เช็ค File → Share → Publish to web → CSV'); }
-  // Save to cache
-  setCache(sheetId,sheetName,text);
+  // Save to cache — เฉพาะคำขอล่าสุด (คำขอเก่าที่มาถึงทีหลังห้ามทับ)
+  if(seq===_sheetSeq[key])setCache(sheetId,sheetName,text);
   console.log('Cache updated: '+sheetName+' ('+Math.round(text.length/1024)+'KB)');
   return text;
 }
@@ -1948,7 +1950,21 @@ async function fetchFredFromSheet(rawUrl,noCache){
   }
   return result;
 }
-async function fetchAllFred(forceRefresh) {
+// ★ ยิงทีละคำขอ: ใครเรียกระหว่างที่กำลังโหลด (เช่น กดรัน Signal) ได้ผลของคำขอเดิม ไม่ยิงซ้ำ
+//   Force Refresh = เริ่มคำขอใหม่ · ผู้ที่รอคำขอเก่าอยู่จะได้ผลของคำขอใหม่แทน
+let _fredJob=null;
+function fetchAllFred(forceRefresh) {
+  const url=((el('cfg-fred-id')&&el('cfg-fred-id').value)||'').trim();
+  if(!forceRefresh&&_fredJob&&!_fredJob.done&&_fredJob.url===url)return _fredJob.p;
+  const job={url,done:false};
+  _fredJob=job;
+  const isLatest=()=>_fredJob===job;
+  job.p=_fetchAllFredNow(forceRefresh,isLatest).then(
+    r=>{job.done=true;return isLatest()?r:_fredJob.p;},
+    e=>{job.done=true;if(isLatest())throw e;return _fredJob.p;});
+  return job.p;
+}
+async function _fetchAllFredNow(forceRefresh,isLatest) {
   if (!isFredCacheStale()) {
     const cached = getFredCached();
     // cache ที่ไม่มี series ไหนเลย (เหลือจากรุ่นก่อน) ถือว่าไม่มี cache
@@ -1965,7 +1981,7 @@ async function fetchAllFred(forceRefresh) {
   console.log('FRED from Sheet:', ok + '/' + FRED_SERIES.length + ' series OK');
   // ★ cache เฉพาะตอนได้ข้อมูลจริง — เดิมทางสำรองผ่าน proxy cache "ผลว่าง" ไว้ 1 ชม.
   //   ทำให้แก้ URL ถูกแล้วก็ยังได้ค่าว่างจาก cache จนกว่าจะกด Force Refresh
-  if (ok > 0) setFredCache(r);
+  if (ok > 0 && isLatest()) setFredCache(r);
   return r;
 }
 
@@ -3582,6 +3598,7 @@ function updateQuotaBar(){
 // ================================================================
 //  LOAD ALL
 // ================================================================
+let _loadSeq=0;
 async function loadAll(forceRefresh){
   const dbId=el('cfg-db-id').value.trim();
   const dbSheet='Database';
@@ -3589,55 +3606,69 @@ async function loadAll(forceRefresh){
   const txSheet='GPF';
   if(!dbId){alert('กรุณากรอก Database Sheet ID');return;}
   const t0=performance.now();
+  const seq=++_loadSeq, live=()=>seq===_loadSeq;   // กดโหลดซ้ำระหว่างโหลด → รอบเก่าหยุด ไม่ทับรอบใหม่
   setLoadLoading(true);
   const cacheInfo=getCached(dbId,dbSheet);
   const usingCache=!forceRefresh&&cacheInfo&&!isCacheStale(cacheInfo);
-  showPortLoading(usingCache?'กำลังโหลดจาก cache...':'กำลังโหลด NAV Database...');
+  showPortLoading(usingCache?'กำลังโหลดจาก cache...':'กำลังโหลด NAV + Transaction...');
+  // ★ เริ่มโหลดทั้ง 3 ตัวพร้อมกัน · หน้าจอรอแค่ NAV + TX · FRED ใช้เฉพาะแท็บ Signal จึงโหลดต่อเบื้องหลัง
+  const fredP=loadFredBg(forceRefresh);
+  setBadgeCfg('db','testing','กำลังโหลด...');
+  const dbP=fetchSheet(dbId,dbSheet,forceRefresh);
+  let txP=Promise.resolve(null);
+  if(txId){
+    setBadgeCfg('tx','testing','กำลังโหลด...');
+    txP=fetchSheet(txId,txSheet,forceRefresh).then(parseTx).then(
+      tx=>{if(live())setBadgeCfg('tx','ok','โหลดสำเร็จ ('+tx.length+' รายการ)');return tx;},
+      e=>{if(live())setBadgeCfg('tx','err','โหลดไม่ได้: '+e.message.substring(0,30));return [];});
+  }
   try{
-    const dbCsv=await fetchSheet(dbId,dbSheet,forceRefresh);
-    NAV_SIGNAL=loadNavFromCSV(dbCsv);cachedDates=NAV_SIGNAL.dates;
-    NAV_PORT=parseNav(dbCsv);
-    if(NAV_PORT.length>0){
-      const lastNavRow=NAV_PORT[NAV_PORT.length-1];
-      const navDateStr=new Date(lastNavRow.date).toLocaleDateString('th-TH-u-ca-gregory',{day:'numeric',month:'short',year:'numeric'});
-      setBadgeCfg('db','ok','โหลดสำเร็จ · NAV ล่าสุด: '+navDateStr);
-    }else{setBadgeCfg('db','ok','โหลดสำเร็จ');}
-    el('run-btn').disabled=false;
-    el('date-nav').style.display='flex';
-    const dp=el('hist-date');
-    if(dp&&cachedDates.length>0){
-      dp.min=cachedDates[MIN_HIST_DAYS]||cachedDates[0];
-      dp.max=new Date().toISOString().slice(0,10);
-      if(!dp.value)dp.value=cachedDates[cachedDates.length-1];
+    const [dbCsv,tx]=await Promise.all([dbP,txP]);
+    if(live()){
+      // ใส่ NAV + TX พร้อมกัน — ไม่มีจังหวะที่ NAV ใหม่คู่กับ TX เก่า
+      NAV_SIGNAL=loadNavFromCSV(dbCsv);cachedDates=NAV_SIGNAL.dates;
+      NAV_PORT=parseNav(dbCsv);
+      if(tx)TX_PORT=tx;
+      if(NAV_PORT.length>0){
+        const lastNavRow=NAV_PORT[NAV_PORT.length-1];
+        const navDateStr=new Date(lastNavRow.date).toLocaleDateString('th-TH-u-ca-gregory',{day:'numeric',month:'short',year:'numeric'});
+        setBadgeCfg('db','ok','โหลดสำเร็จ · NAV ล่าสุด: '+navDateStr);
+      }else{setBadgeCfg('db','ok','โหลดสำเร็จ');}
+      el('run-btn').disabled=false;
+      el('date-nav').style.display='flex';
+      const dp=el('hist-date');
+      if(dp&&cachedDates.length>0){
+        dp.min=cachedDates[MIN_HIST_DAYS]||cachedDates[0];
+        dp.max=new Date().toISOString().slice(0,10);
+        if(!dp.value)dp.value=cachedDates[cachedDates.length-1];
+      }
+      if(NAV_PORT.length>0){renderPortAll();if(el('tab-nav').classList.contains('active'))renderNavTab();if(el('tab-sim')&&el('tab-sim').classList.contains('active'))renderSimTab();}else{showPortErr('ไม่พบข้อมูล NAV ใน Database sheet');}
+      const elapsed=((performance.now()-t0)/1000).toFixed(1);
+      el('last-update-hdr').textContent='อัพเดต '+new Date().toLocaleTimeString('th-TH');
+      const cs=el('cache-status');
+      if(cs)cs.textContent=usingCache?'จาก cache ('+elapsed+'s)':'โหลดใหม่ ('+elapsed+'s)';
+      saveCfg();
     }
-    if(txId){
-      showPortLoading(usingCache?'กำลังโหลด Transaction จาก cache...':'กำลังโหลด Transaction...');
-      try{
-        const txCsv=await fetchSheet(txId,txSheet,forceRefresh);TX_PORT=parseTx(txCsv);
-        setBadgeCfg('tx','ok','โหลดสำเร็จ ('+(TX_PORT.length)+' รายการ)');
-      }catch(e){TX_PORT=[];setBadgeCfg('tx','err','โหลดไม่ได้: '+e.message.substring(0,30));}
-    }
-    // V30: โหลด FRED ด้วย (regime) — Force Refresh จะ bust FRED cache + โชว์สถานะเหมือน NAV/TX
-    const fredId=el('cfg-fred-id')?el('cfg-fred-id').value.trim():'';
-    if(fredId){
-      showPortLoading(usingCache?'กำลังโหลด FRED จาก cache...':'กำลังโหลด FRED...');
-      try{
-        if(forceRefresh){try{localStorage.removeItem(FRED_CACHE_KEY);}catch(_){}}
-        const fd=await fetchAllFred(forceRefresh);FRED_DATA=fd;
-        const okN=fd?Object.keys(fd).filter(k=>(fd[k]||[]).length>0).length:0;
-        if(okN>0)setBadgeCfg('fred','ok','โหลดสำเร็จ ('+okN+'/'+FRED_SERIES.length+' series)');
-        else setBadgeCfg('fred','err','โหลดไม่ได้ (0 series) — regime = NEUTRAL');
-      }catch(e){setBadgeCfg('fred','err','โหลดไม่ได้: '+e.message.substring(0,30));}
-    }
-    if(NAV_PORT.length>0){renderPortAll();if(el('tab-nav').classList.contains('active'))renderNavTab();if(el('tab-sim')&&el('tab-sim').classList.contains('active'))renderSimTab();}else{showPortErr('ไม่พบข้อมูล NAV ใน Database sheet');}
-    const elapsed=((performance.now()-t0)/1000).toFixed(1);
-    el('last-update-hdr').textContent='อัพเดต '+new Date().toLocaleTimeString('th-TH');
-    const cs=el('cache-status');
-    if(cs)cs.textContent=usingCache?'จาก cache ('+elapsed+'s)':'โหลดใหม่ ('+elapsed+'s)';
-    saveCfg();
   }catch(e){
-    showPortErr(e.message);setBadgeCfg('db','err',e.message.substring(0,40));
-  }finally{setLoadLoading(false);}
+    if(live()){showPortErr(e.message);setBadgeCfg('db','err',e.message.substring(0,40));}
+  }finally{if(live())setLoadLoading(false);}
+  await fredP;   // หน้าจอแสดงไปแล้ว · รอตรงนี้เพื่อให้ผู้เรียก (test) รู้ว่าครบทุกตัว
+}
+// FRED เบื้องหลัง: มีป้ายสถานะของตัวเอง · ล้มได้โดยไม่กระทบแท็บอื่น (ไม่ throw)
+async function loadFredBg(forceRefresh){
+  const fredId=el('cfg-fred-id')?el('cfg-fred-id').value.trim():'';
+  if(!fredId)return;
+  const same=()=>el('cfg-fred-id').value.trim()===fredId;   // แก้ URL ระหว่างโหลด → ทิ้งผลนี้
+  setBadgeCfg('fred','testing','กำลังโหลด...');
+  try{
+    if(forceRefresh){try{localStorage.removeItem(FRED_CACHE_KEY);}catch(_){}}
+    const fd=await fetchAllFred(forceRefresh);
+    if(!same())return;
+    FRED_DATA=fd;
+    const okN=fd?Object.keys(fd).filter(k=>(fd[k]||[]).length>0).length:0;
+    if(okN>0)setBadgeCfg('fred','ok','โหลดสำเร็จ ('+okN+'/'+FRED_SERIES.length+' series)');
+    else setBadgeCfg('fred','err','โหลดไม่ได้ (0 series) — regime = NEUTRAL');
+  }catch(e){if(same())setBadgeCfg('fred','err','โหลดไม่ได้: '+e.message.substring(0,30));}
 }
 function setLoadLoading(on){
   el('btn-load-all').disabled=on;
@@ -3663,6 +3694,7 @@ function showPortDash(){
 async function handleFiles(e){
   const files=Array.from(e.target.files);
   if(files.length<1){alert('เลือกอย่างน้อย 1 ไฟล์');return;}
+  _loadSeq++;   // ยกเลิกการโหลดจากชีตที่ค้างอยู่ ไม่ให้มาทับไฟล์ที่เลือก
   showPortLoading('กำลังอ่านไฟล์...');setLoadLoading(true);
   try{
     const db=files.find(f=>f.name.toLowerCase().includes('database'))||files[0];
@@ -8014,6 +8046,11 @@ const CHANGELOG_DATA = {
   ],
   port: [
     {date:'2026-12-29 · v31', groups:[
+      {title:'โหลดเร็วขึ้น: ไม่ต้องรอ FRED / MACRO', items:[
+        '<b>เดิม:</b> โหลด DATABASE → TRANSACTION → FRED ทีละตัวแล้วค่อยแสดงผล · FRED ช้าหรือค้าง (สูงสุด 30 วินาที) ทุกแท็บต้องรอ',
+        '<b>ใหม่:</b> โหลดทั้ง 3 ตัวพร้อมกัน · DATABASE + TRANSACTION มาครบ แสดง Portfolio / NAV / Simulation ทันที · FRED โหลดต่อเบื้องหลัง มีป้ายสถานะของตัวเอง',
+        'กดรัน Signal ก่อน FRED มา → รอ FRED ชุดที่กำลังโหลด ไม่ยิงซ้ำ · กดโหลดซ้ำระหว่างโหลด → ข้อมูลรอบเก่าไม่ทับรอบใหม่ · สูตรและสัญญาณไม่เปลี่ยน'
+      ]},
       {title:'การ์ด IRR: เพิ่มบรรทัด "แบบ กบข"', items:[
         'แสดง IRR ณ วันที่ กบข ใช้คิด เพื่อเทียบกับแอป My GPF ได้ตรงๆ · กบข คำนวณทุกวันเสาร์จากยอด 3 วันทำการก่อนหน้า ส่วนตัวเลขใหญ่ยังคิดจาก NAV ล่าสุดเหมือนเดิม',
         'ตรวจกับ My GPF: ยอด ณ 23 ธ.ค. 2026 ได้ 3.53% เท่ากัน · พอร์ตที่มีแถว <code>ยอดยกมา</code> ไม่แสดงบรรทัดนี้ เพราะไม่มีประวัติฝากตั้งแต่เริ่ม'
