@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.gstatic.com https://cdnjs.cloudflare.com https://docs.google.com https://*.googleusercontent.com; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com;">
-<title>GPF Live Trade v31.14</title>
+<title>GPF Live Trade v31.15</title>
 <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
@@ -976,7 +976,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
     <div class="logo-box">
       <div class="logo-icon">กบข</div>
       <div>
-        <div class="logo-text">GPF Live Trade <span style="color:var(--gold);font-family:var(--mono);font-size:13px" id="app-ver">v31.14</span></div>
+        <div class="logo-text">GPF Live Trade <span style="color:var(--gold);font-family:var(--mono);font-size:13px" id="app-ver">v31.15</span></div>
         <div class="logo-sub">Hierarchical Regime · FRED via Google Sheet · v7.31</div>
       </div>
     </div>
@@ -1484,7 +1484,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
     <div class="nav-section">
       <div class="nav-sec-head">Correlation Matrix</div>
       <div class="ccrd">
-        <div class="ctitle">ความสัมพันธ์ระหว่างกอง (1Y daily returns)
+        <div class="ctitle">ความสัมพันธ์ระหว่างกอง (daily returns)
           <div class="pbtns" id="nav-corr-period"></div>
         </div>
         <div style="overflow-x:auto"><div id="nav-corr-body"></div></div>
@@ -1495,7 +1495,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
     <div class="nav-section">
       <div class="nav-sec-head">Rolling Returns &amp; Volatility</div>
       <div class="ccrd">
-        <div class="ctitle">Rolling 30-day Return + 90-day Volatility
+        <div class="ctitle">Return 30 วัน + Volatility 90 วัน (ปฏิทิน)
           <div class="nav-fund-toggles" id="nav-rolling-funds" style="margin-bottom:0"></div>
         </div>
         <div class="chart-box" style="height:280px"><canvas id="nav-rolling-chart"></canvas></div>
@@ -6597,7 +6597,7 @@ let navPerfPeriod=90, navScatPeriod=90, navPerfFunds=null;   // default 3M
 // ใช้ FM key ไม่ใช่ short code: Shr = Shariah
 const NAV_PERF_DEFAULT_FUNDS = ['TH','PR','F','G','A75','Shariah'];
 let _navDdDs=null, _navPerfSyncAC=null; // shared DD datasets + pair sync for small screen
-let navStatsSortCol=0, navStatsSortAsc=false;
+let navStatsSortCol='name', navStatsSortAsc=false;   // เก็บเป็นชื่อคอลัมน์ ไม่ใช่ลำดับ (โหมด All ไม่มี Q1–Q4 ลำดับจึงไม่ตรงกัน)
 
 function renderNavTab(){
   const ld=el('nav-loading'),dash=el('nav-dash');
@@ -6750,6 +6750,26 @@ function renderRollingFundToggles(allF){
     box.appendChild(b);
   });
 }
+// Rolling ตามวันปฏิทิน (เดิมนับแถว: 30 แถว ≈ 45 วัน และ = 30 เดือนในช่วงที่ NAV เป็นรายเดือน)
+// ret30 = เทียบ NAV ล่าสุด ณ 30 วันก่อน (เก่ากว่าเป้าเกิน 10 วัน = ไม่แสดง) · vol90 = ผลตอบแทนรายวันใน 90 วัน ×√252 (ต้องมี ≥30 ค่า)
+function navRolling(nav,f){
+  const pts=[],ret30=[],vol90=[];let j=-1,k=0;
+  for(const n of nav){
+    const v=n.funds[f];
+    if(v==null||!(v>0)){ret30.push(null);vol90.push(null);continue;}
+    const p=pts[pts.length-1];
+    pts.push({date:n.date,v,r:p&&_dayDiff(p.date,n.date)<=NAV_DAILY_MAX_GAP?v/p.v-1:null});
+    while(_dayDiff(pts[j+1].date,n.date)>=30)j++;
+    ret30.push(j>=0&&_dayDiff(pts[j].date,n.date)<=40?(v/pts[j].v-1)*100:null);
+    while(_dayDiff(pts[k].date,n.date)>=90)k++;
+    const x=pts.slice(k).map(q=>q.r).filter(r=>r!=null);
+    const full=_dayDiff(pts[0].date,n.date)>=90;
+    if(!full||x.length<30){vol90.push(null);continue;}
+    const avg=x.reduce((s,r)=>s+r,0)/x.length;
+    vol90.push(Math.sqrt(x.reduce((s,r)=>s+(r-avg)**2,0)/(x.length-1)*252)*100);
+  }
+  return{ret30,vol90};
+}
 function renderRolling(nav){
   const ctx=el('nav-rolling-chart');if(!ctx)return;
   destroyChart('rolling');
@@ -6759,20 +6779,7 @@ function renderRolling(nav){
   const ds=[];
   for(const f of fs){
     const m=FM[f]||{l:f,c:'#888'};
-    // 30-day return % (point-to-point)
-    const ret30=nav.map((n,i)=>{
-      if(i<30)return null;const a=nav[i-30].funds[f],b=n.funds[f];
-      return(a&&b)?((b-a)/a)*100:null;
-    });
-    // 90-day annualized vol %
-    const vol90=nav.map((n,i)=>{
-      if(i<90)return null;
-      const rets=[];for(let j=i-89;j<=i;j++){const p=nav[j-1]?.funds[f],q=nav[j].funds[f];if(p&&q)rets.push((q-p)/p);}
-      if(rets.length<30)return null;
-      const avg=rets.reduce((s,x)=>s+x,0)/rets.length;
-      const v=rets.reduce((s,x)=>s+(x-avg)**2,0)/(rets.length-1);
-      return Math.sqrt(v)*Math.sqrt(252)*100;
-    });
+    const {ret30,vol90}=navRolling(nav,f);
     ds.push({label:m.l+' (Ret 30d)',data:ret30,borderColor:m.c,borderWidth:1.5,pointRadius:0,tension:.3,fill:false,spanGaps:true,yAxisID:'y'});
     ds.push({label:m.l+' (Vol 90d)',data:vol90,borderColor:m.c,borderDash:[5,3],borderWidth:1,pointRadius:0,tension:.3,fill:false,spanGaps:true,yAxisID:'y1'});
   }
@@ -6795,22 +6802,46 @@ function navSlice(nav,days){
   const cut=new Date(Date.now()-days*864e5);
   return nav.filter(n=>n.date>=cut);
 }
-function navDailyRet(nav,fund){
-  const ret=[];
-  for(let i=1;i<nav.length;i++){
-    const p=nav[i-1].funds[fund],c=nav[i].funds[fund];
-    ret.push(p!=null&&c!=null&&p>0?(c-p)/p:null);
-  }
-  return ret;
+// จุด NAV ของกองเดียว (ข้ามวันที่ไม่มีค่า) — ทุกสถิติในแท็บนี้คิดจากชุดนี้
+function navPts(nav,fund){return nav.filter(n=>n.funds[fund]!=null&&n.funds[fund]>0).map(n=>({date:n.date,v:n.funds[fund]}));}
+// NAV ก่อน มี.ค. 2002 เป็นรายเดือน → ช่องว่างเกิน 15 วัน = ไม่ใช่ผลตอบแทนรายวัน (วันหยุดยาวสุดในข้อมูลรายวัน 6 วัน)
+const NAV_DAILY_MAX_GAP=15, NAV_MIN_RETS=10;
+const _dayDiff=(a,b)=>Math.round((b-a)/864e5);
+// ผลตอบแทนต่อปีตามวันปฏิทินจริง (ไม่ขึ้นกับว่าข้อมูลรายวันหรือรายเดือน)
+function navAnnReturn(pts){
+  if(pts.length<=NAV_MIN_RETS)return null;
+  const a=pts[0],b=pts[pts.length-1];
+  return(Math.pow(b.v/a.v,365.25/_dayDiff(a.date,b.date))-1)*100;
 }
-function navAnnReturn(rets){const valid=rets.filter(r=>r!=null);if(valid.length<10)return null;const cum=valid.reduce((a,r)=>a*(1+r),1);return(Math.pow(cum,252/valid.length)-1)*100;}
-function navAnnVol(rets){const valid=rets.filter(r=>r!=null);if(valid.length<10)return null;const avg=valid.reduce((a,r)=>a+r,0)/valid.length;const var_=valid.reduce((a,r)=>a+(r-avg)**2,0)/(valid.length-1);return Math.sqrt(var_*252)*100;}
-function navMaxDD(nav,fund){
+// ความผันผวนต่อปี: ใช้เฉพาะผลตอบแทนรายวัน ×√252 · ถ้าช่วงนั้นมีแต่รายเดือน ใช้ ×√12
+function navAnnVol(pts){
+  const daily=[],all=[];
+  for(let i=1;i<pts.length;i++){const r=pts[i].v/pts[i-1].v-1;all.push(r);if(_dayDiff(pts[i-1].date,pts[i].date)<=NAV_DAILY_MAX_GAP)daily.push(r);}
+  const useDaily=daily.length>=NAV_MIN_RETS,x=useDaily?daily:all;
+  if(x.length<NAV_MIN_RETS)return null;
+  const avg=x.reduce((s,r)=>s+r,0)/x.length;
+  return Math.sqrt(x.reduce((s,r)=>s+(r-avg)**2,0)/(x.length-1)*(useDaily?252:12))*100;
+}
+function navMaxDD(pts){
   let peak=0,mdd=0;
-  for(const n of nav){const v=n.funds[fund];if(v==null)continue;if(v>peak)peak=v;if(peak>0){const dd=(v-peak)/peak*100;if(dd<mdd)mdd=dd;}}
+  for(const{v}of pts){if(v>peak)peak=v;const dd=(v-peak)/peak*100;if(dd<mdd)mdd=dd;}
   return mdd;
 }
-function navSharpe(rets,rf){const ar=navAnnReturn(rets);const av=navAnnVol(rets);if(ar==null||av==null||av===0)return null;return(ar-(rf||1.5))/av;}
+function navSharpe(pts,rf){const ar=navAnnReturn(pts);const av=navAnnVol(pts);if(ar==null||av==null||av===0)return null;return(ar-rf)/av;}
+// แถวข้อมูลของกราฟ NAV Performance + Drawdown (จอปกติและเต็มจอใช้ชุดเดียวกัน — hover จับคู่ 2 กราฟด้วยลำดับจุด)
+// All: เริ่มจากวันที่ทุกกองที่เลือกมีข้อมูล
+function navPerfRows(nav,days,fs){
+  const rc=navSlice(nav,days);
+  if(days!==0||fs.length<2)return rc;
+  return rc.slice(Math.max(0,...fs.map(f=>rc.findIndex(n=>n.funds[f]!=null))));
+}
+// จุดในกราฟ Risk/Return (จอปกติและเต็มจอใช้ร่วมกัน)
+function navScatPoints(rc){
+  return(navPerfFunds?[...navPerfFunds]:ALL_PLANS).filter(f=>FM[f]).map(f=>{
+    const pts=navPts(rc,f),y=navAnnReturn(pts),x=navAnnVol(pts);
+    const m=FM[f];return x==null||y==null?null:{x,y,label:m.s,color:m.c,fullLabel:m.l};
+  }).filter(Boolean);
+}
 
 // --- S1: NAV Performance (toggle funds, normalized %) + Drawdown ---
 function navPerfRefresh(){destroyChart('navperf');renderNavPerf(NAV_PORT,navPerfPeriod);destroyChart('navdd');renderNavDrawdown(NAV_PORT,navPerfPeriod);renderScatToggles('nav-scat-toggles');scatRefresh();if(fsCurrentKey==='navperf'&&el('fs-overlay').classList.contains('show'))renderFsChart('navperf');}
@@ -6835,11 +6866,10 @@ function renderNavPerfToggles(allF){
   });
 }
 function renderNavPerf(nav,days){
-  const rc=navSlice(nav,days);if(rc.length<2)return;
-  const fs=[...navPerfFunds].filter(f=>FM[f]&&rc.some(n=>n.funds[f]!=null));
+  const sl=navSlice(nav,days);if(sl.length<2)return;
+  const fs=[...navPerfFunds].filter(f=>FM[f]&&sl.some(n=>n.funds[f]!=null));
   if(fs.length===0){destroyChart('navperf');return;}
-  // start from where all shown funds have data
-  if(days===0&&fs.length>1){let ci=0;fs.forEach(f=>{const i=rc.findIndex(n=>n.funds[f]!=null);if(i>ci)ci=i;});if(ci>0)rc.splice(0,ci);}
+  const rc=navPerfRows(nav,days,fs);
   const lbls=rc.map(n=>fmtDateChart(n.date));
   const ds=fs.map(f=>{
     const fv=rc.find(n=>n.funds[f]!=null)?.funds[f];if(!fv)return null;
@@ -6900,15 +6930,7 @@ function renderNavScatter(nav,days){
     fail('ข้อมูลไม่พอในช่วงนี้ — มี '+rc.length+' วันทำการ ต้องการอย่างน้อย '+MIN_SCAT_ROWS+' วัน');
     return;
   }
-  const fs=(navPerfFunds?[...navPerfFunds]:ALL_PLANS).filter(f=>FM[f]&&rc.some(n=>n.funds[f]!=null));
-  const points=[];
-  fs.forEach(f=>{
-    const rets=navDailyRet(rc,f);
-    const ar=navAnnReturn(rets),av=navAnnVol(rets);
-    if(ar==null||av==null)return;
-    const m=FM[f]||{s:f,c:'#888',l:f};
-    points.push({x:av,y:ar,label:m.s,color:m.c,fullLabel:m.l});
-  });
+  const points=navScatPoints(rc);
   _scatPoints=points;
   if(points.length===0){ fail('ไม่มีกองทุนที่แสดงได้ในช่วงนี้ — เลือกกองจากปุ่มด้านบน'); return; }
   if(msg)msg.style.display='none';
@@ -6942,41 +6964,34 @@ function renderNavStats(nav){
   }
   // filter nav by year
   const fNav=navStatsYear==='All'?nav:nav.filter(n=>String(n.date.getFullYear())===navStatsYear);
-  if(fNav.length<2){box.innerHTML='<div style="color:var(--t3);font-size:12px;padding:10px">ข้อมูลไม่พอ</div>';return;}
+  if(fNav.length<1){box.innerHTML='<div style="color:var(--t3);font-size:12px;padding:10px">ข้อมูลไม่พอ</div>';return;}
   const rows=[];
   fs.forEach(f=>{
     const m=FM[f]||{l:f,s:f};
-    const rets=navDailyRet(fNav,f);
-    const last=fNav.slice().reverse().find(n=>n.funds[f]!=null);
-    const first=fNav.find(n=>n.funds[f]!=null);
-    const lastNav=last?last.funds[f]:null;
-    const firstNav=first?first.funds[f]:null;
-    const totalRet=firstNav&&lastNav?((lastNav-firstNav)/firstNav)*100:null;
-    const annRet=navAnnReturn(rets);
-    const vol=navAnnVol(rets);
-    const mdd=navMaxDD(fNav,f);
-    const sharpe=navSharpe(rets,1.5);
-    // quarterly returns for this year
-    const qRets=[];
-    for(let q=1;q<=4;q++){
-      const qNav=fNav.filter(n=>Math.floor(n.date.getMonth()/3)+1===q);
-      if(qNav.length<2){qRets.push(null);continue;}
-      const qf=qNav.find(n=>n.funds[f]!=null)?.funds[f];
-      const ql=qNav.slice().reverse().find(n=>n.funds[f]!=null)?.funds[f];
-      qRets.push(qf&&ql?((ql-qf)/qf)*100:null);
-    }
+    // ฐานของงวด = NAV สุดท้ายก่อนงวดเริ่ม (แบบเดียวกับ Heatmap) · กองที่เพิ่งเปิดในงวดนั้น = NAV วันแรก
+    const all=navPts(nav,f);
+    const period=(from,to)=>{const p=all.filter(x=>x.date>=from&&x.date<to);if(!p.length)return p;const b=all.filter(x=>x.date<from).pop();return b?[b,...p]:p;};
+    const ret=p=>p.length>1?(p[p.length-1].v/p[0].v-1)*100:null;
+    const yr=+navStatsYear;
+    const pts=navStatsYear==='All'?all:period(new Date(yr,0,1),new Date(yr+1,0,1));
+    const lastNav=pts.length?pts[pts.length-1].v:null;
+    const totalRet=ret(pts);
+    const annRet=navAnnReturn(pts);
+    const vol=navAnnVol(pts);
+    const mdd=pts.length>1?navMaxDD(pts):null;
+    const sharpe=navSharpe(pts,1.5);
+    const qRets=[0,1,2,3].map(q=>navStatsYear==='All'?null:ret(period(new Date(yr,q*3,1),new Date(yr,q*3+3,1))));
     rows.push({name:m.l,short:m.s,nav:lastNav,totalRet,annRet,vol,mdd,sharpe,q1:qRets[0],q2:qRets[1],q3:qRets[2],q4:qRets[3],color:m.c});
   });
   // sort
-  const cols=['name','nav','totalRet','q1','q2','q3','q4','annRet','vol','mdd','sharpe'];
-  const sk=cols[navStatsSortCol]||'totalRet';
-  rows.sort((a,b)=>{const av=a[sk],bv=b[sk];if(av==null&&bv==null)return 0;if(av==null)return 1;if(bv==null)return-1;if(typeof av==='string')return navStatsSortAsc?av.localeCompare(bv):bv.localeCompare(av);return navStatsSortAsc?av-bv:bv-av;});
   const isAll=navStatsYear==='All';
-  const headers=isAll?['Fund','NAV','Return%','Ann%','Vol%','MaxDD%','Sharpe']:['Fund','NAV','Return%','Q1','Q2','Q3','Q4','Ann%','Vol%','MaxDD%','Sharpe'];
+  const cols=[['name','Fund'],['nav','NAV'],['totalRet','Return%'],['q1','Q1'],['q2','Q2'],['q3','Q3'],['q4','Q4'],['annRet','Ann%'],['vol','Vol%'],['mdd','MaxDD%'],['sharpe','Sharpe']].filter(c=>!isAll||!/^q\d$/.test(c[0]));
+  const sk=cols.some(c=>c[0]===navStatsSortCol)?navStatsSortCol:'totalRet';
+  rows.sort((a,b)=>{const av=a[sk],bv=b[sk];if(av==null&&bv==null)return 0;if(av==null)return 1;if(bv==null)return-1;if(typeof av==='string')return navStatsSortAsc?av.localeCompare(bv):bv.localeCompare(av);return navStatsSortAsc?av-bv:bv-av;});
   let html='<table class="nav-stats-tbl"><thead><tr>';
-  headers.forEach((h,i)=>{
-    const arrow=i===navStatsSortCol?(navStatsSortAsc?'▲':'▼'):'';
-    html+='<th onclick="navStatsSort('+i+')">'+h+'<span class="sort-arrow">'+arrow+'</span></th>';
+  cols.forEach(([k,h])=>{
+    const arrow=k===sk?(navStatsSortAsc?'▲':'▼'):'';
+    html+='<th onclick="navStatsSort(\''+k+'\')">'+h+'<span class="sort-arrow">'+arrow+'</span></th>';
   });
   html+='</tr></thead><tbody>';
   const fc=(v,d)=>v!=null?(v>=0?'<td class="hm-pos">+'+v.toFixed(d)+'</td>':'<td class="hm-neg">'+v.toFixed(d)+'</td>'):'<td style="color:var(--t3)">—</td>';
@@ -6992,6 +7007,7 @@ function renderNavStats(nav){
     html+='</tr>';
   });
   html+='</tbody></table>';
+  html+='<div style="font-size:10px;color:var(--t3);margin-top:8px">* Return / Q1–Q4 นับจาก NAV สุดท้ายของงวดก่อน (กองเปิดใหม่ = วันแรกที่มี NAV) · Ann% ตามวันปฏิทิน</div>';
   box.innerHTML=html;
 }
 function navStatsSort(col){if(navStatsSortCol===col)navStatsSortAsc=!navStatsSortAsc;else{navStatsSortCol=col;navStatsSortAsc=false;}renderNavStats(NAV_PORT);}
@@ -6999,9 +7015,10 @@ function navStatsSort(col){if(navStatsSortCol===col)navStatsSortAsc=!navStatsSor
 // --- S6: Drawdown Analysis ---
 function renderNavDrawdown(nav,days){
   if(_navPerfSyncAC){_navPerfSyncAC.abort();_navPerfSyncAC=null;}
-  const rc=navSlice(nav,days);if(rc.length<2)return;
-  const fs=(navPerfFunds?[...navPerfFunds]:ALL_PLANS).filter(f=>FM[f]&&rc.some(n=>n.funds[f]!=null));
+  const sl=navSlice(nav,days);if(sl.length<2)return;
+  const fs=(navPerfFunds?[...navPerfFunds]:ALL_PLANS).filter(f=>FM[f]&&sl.some(n=>n.funds[f]!=null));
   if(fs.length===0){destroyChart('navdd');_navDdDs=null;return;}
+  const rc=navPerfRows(nav,days,fs);   // ต้องเป็นชุดเดียวกับ renderNavPerf
   const lbls=rc.map(n=>fmtDateChart(n.date));
   const ds=fs.map(f=>{
     let peak=0;
@@ -7937,8 +7954,7 @@ function renderFsChart(chartKey){
     }
     const days = fsPeriod;
     const av=(navPerfFunds?[...navPerfFunds]:ALL_PLANS).filter(f=>FM[f]&&NAV_PORT.some(n=>n.funds[f]!=null));
-    let rc;if(days===0){rc=[...NAV_PORT];}else{const cut=new Date(Date.now()-days*864e5);rc=NAV_PORT.filter(n=>n.date>=cut);}
-    if(days===0&&av.length>1){let ci=0;av.forEach(f=>{const i=rc.findIndex(n=>n.funds[f]!=null);if(i>ci)ci=i;});if(ci>0)rc=rc.slice(ci);}
+    const rc=navPerfRows(NAV_PORT,days,av);
     if(rc.length<2)return;
     const lbls=rc.map(n=>fmtDateChart(n.date));
     const validFunds=av.filter(f=>{const fv=rc.find(n=>n.funds[f]!=null)?.funds[f];return fv!=null&&fv>0;});
@@ -7988,15 +8004,7 @@ function renderFsChart(chartKey){
     if(fsToggles){fsToggles.style.display='flex';renderScatToggles('fs-fund-toggles');}
     const days=fsPeriod;
     const rc=navSlice(NAV_PORT,days);
-    const av=(navPerfFunds?[...navPerfFunds]:ALL_PLANS).filter(f=>FM[f]&&rc.some(n=>n.funds[f]!=null));
-    const points=[];
-    av.forEach(f=>{
-      const rets=navDailyRet(rc,f);
-      const ar=navAnnReturn(rets),av2=navAnnVol(rets);
-      if(ar==null||av2==null)return;
-      const m=FM[f]||{s:f,c:'#888',l:f};
-      points.push({x:av2,y:ar,label:m.s,color:m.c,fullLabel:m.l});
-    });
+    const points=navScatPoints(rc);
     _scatPoints=points;
     // เลิก fail เงียบ: เดิม return ทิ้งไว้เฉยๆ ทำให้กราฟเต็มจอค้างของช่วงก่อน
     if(points.length===0){ if(fsChart){try{fsChart.destroy();}catch(_){} fsChart=null;} return; }
@@ -8437,6 +8445,32 @@ const CHANGELOG_DATA = {
     ]}
   ],
   nav: [
+    {date:'2026-12-29 · v31', groups:[
+      {title:'🐞 กราฟ Drawdown ตรงช่วงกับกราฟบนเมื่อกด All', items:[
+        '<b>เดิม:</b> กราฟบนเริ่มวันที่ทุกกองมีข้อมูล แต่กราฟ Drawdown เริ่มปี 1997 → คนละช่วง และชี้แล้วได้ค่าของคนละวัน',
+        '<b>ใหม่:</b> ใช้ข้อมูลชุดเดียวกันทั้งสองกราฟและในโหมดเต็มจอ'
+      ]},
+      {title:'🐞 Fund Statistics: Return / Q1–Q4 นับจากสิ้นงวดก่อน', items:[
+        '<b>เดิม:</b> เริ่มนับจาก NAV วันแรกของงวด → ผลตอบแทนวันแรกหาย และไม่ตรงกับช่อง "รวม" ใน Heatmap',
+        '<b>ใหม่:</b> ใช้ NAV สุดท้ายของงวดก่อนเป็นฐาน (กองเปิดใหม่ใช้วันแรกที่มี NAV) · G ปี 2026: −11.64% → −10.02% · Ann%, Vol, MaxDD และ Sharpe รายปีใช้ฐานเดียวกัน เช่น MaxDD ของ A65 ปี 2016: −4.5% → −5.8%'
+      ]},
+      {title:'🐞 Fund Statistics: โหมด All เรียงตามหัวคอลัมน์ที่กด', items:[
+        '<b>เดิม:</b> กด Ann% / Vol% / MaxDD% / Sharpe แล้วเรียงตาม Q1–Q4 ที่ซ่อนอยู่',
+        '<b>ใหม่:</b> จำคอลัมน์ด้วยชื่อแทนลำดับ'
+      ]},
+      {title:'🐞 Ann% คิดตามวันปฏิทิน', items:[
+        '<b>เดิม:</b> นับทุกแถวเป็น 1 วันทำการ และ 252 วันต่อปี แต่ NAV ก่อน มี.ค. 2002 เป็นรายเดือน และปีจริงมีราว 243 วัน → Ann% สูงเกิน',
+        '<b>ใหม่:</b> ใช้วันปฏิทินจริง ทั้งตารางและกราฟ Risk / Return · BP แบบ All: 6.9% → 5.6% · Vol ไม่ปนผลตอบแทนรายเดือน (ช่วงที่มีแต่รายเดือนใช้ ×√12)'
+      ]},
+      {title:'🐞 Rolling 30 / 90 วัน นับเป็นวันปฏิทิน', items:[
+        '<b>เดิม:</b> นับเป็นแถว → 30 แถว = ราว 45 วัน และเป็น 30 เดือนในช่วงที่ NAV เป็นรายเดือน',
+        '<b>ใหม่:</b> นับวันปฏิทินจริง · Vol ไม่แสดงในช่วงที่มีแต่ NAV รายเดือน'
+      ]},
+      {title:'🐞 หัวข้อ Correlation', items:[
+        '<b>เดิม:</b> เขียน 1Y ตายตัว แต่ค่าเริ่มต้นคือ 3M',
+        '<b>ใหม่:</b> เอาช่วงเวลาออก ดูจากปุ่ม'
+      ]}
+    ]},
     {date:'2026-09-15 · v30', groups:[
       {title:'ค่า default — กองทุนที่ติ๊กไว้', items:[
         '<b>NAV Performance — Normalized</b> เปิดมาติ๊กไว้ <b>6 กอง: TH · PR · F · G · A75 · Shr</b> (เดิมติ๊กทั้ง 13 กอง อ่านยาก) · เพิ่มค่าคงที่ <code>NAV_PERF_DEFAULT_FUNDS</code> เป็นแหล่งเดียว ใช้ FM key (<code>Shr</code> = <code>Shariah</code>) · กรองเฉพาะกองที่มีข้อมูลจริง และถ้าไม่ตรงสักกอง fallback เป็นทุกกองเพื่อกันกราฟว่าง',
