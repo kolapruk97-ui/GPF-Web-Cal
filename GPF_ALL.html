@@ -5131,6 +5131,34 @@ function setTaxRate(v){
   if(sel==='all'){p.def=r;p.y={};}else p.y[sel]=r;
   _saveTaxPref(p);
 }
+// ================================================================
+//  IRR แบบ กบข — กบข คำนวณทุกวันเสาร์ จากยอดเงิน 3 วันทำการก่อนวันที่คำนวณ (คำอธิบายในแอป My GPF)
+//  วันทำการ = จ.–ศ. ที่มี NAV · จ.–ศ. ที่ไม่มี NAV ทั้งที่มี NAV ใหม่กว่าแล้ว = วันหยุด กบข
+//  NAV ยังมาไม่ถึงวันนั้น → ใช้รอบวันเสาร์ก่อนหน้า
+// ================================================================
+function gpfIrrDate(navDates,today){
+  if(!navDates.length)return null;
+  const key=d=>d.getFullYear()*10000+d.getMonth()*100+d.getDate();
+  const have=new Map(navDates.map(d=>[key(d),d])),last=key(navDates[navDates.length-1]),first=key(navDates[0]);
+  const sat=new Date(today.getFullYear(),today.getMonth(),today.getDate());
+  sat.setDate(sat.getDate()-(sat.getDay()+1)%7);
+  for(;key(sat)>first;sat.setDate(sat.getDate()-7)){
+    const d=new Date(sat);
+    for(let n=0;n<3&&key(d)>first;){
+      d.setDate(d.getDate()-1);
+      if(d.getDay()===0||d.getDay()===6||(key(d)<=last&&!have.has(key(d))))continue;
+      n++;
+    }
+    if(key(d)<=last)return have.get(key(d))||null;
+  }
+  return null;
+}
+function calcGpfIrr(portSeries,depRows,today){
+  const date=gpfIrrDate(portSeries.map(p=>p.date),today);if(!date)return null;
+  const val=portSeries.find(p=>p.date===date).val;
+  const irr=val>0?calcIRR([...depRows.filter(r=>r.date<=date).map(r=>({date:r.date,amount:-r.amount})),{date,amount:val}]):null;
+  return irr==null?null:{irr,date};
+}
 function calcAnalytics(hold,nav,tx){
   const ln=nav[nav.length-1],pn=nav[nav.length-2];
   const portSeries=[];
@@ -5216,9 +5244,11 @@ function calcAnalytics(hold,nav,tx){
   for(const c of carryIn){cashFlows.push({date:c.date,amount:-c.gain});}
   if(ln&&tot>0)cashFlows.push({date:ln.date,amount:tot});
   const irr=calcIRR(cashFlows);
+  // พอร์ตที่มีแถวยอดยกมาไม่มีประวัติฝากตั้งแต่แรก → เทียบกับ กบข ไม่ได้ จึงไม่แสดง
+  const gpfIrr=carryIn.length?null:calcGpfIrr(portSeries,dep.rows,new Date());
   // ภาษีประหยัด: เงินสะสม + สะสมส่วนเพิ่ม แยกตามปีภาษี (ฐานภาษีเลือกที่การ์ด — ดู calcTaxSaved)
   const taxYears=calcTaxYears(tx);
-  return{tot,prev,cost,pnl,pp,dc,dp,navDt:ln?.date?fDt(ln.date):'-',maxDD,ddEnd,peakValue,peakDate,peakProfit,peakProfitDate,peakProfitValue,peakProfitCost,cagr,carryValue,yearsHeld,daysHeld,annVol,sharpe,sortino,calmar,irr,taxYears,winRate,winDays,totalDays:rets.length,bestDay,worstDay,avgMonthly,txCount:cashDeposits.length,currentPlan:_currentPlanFromHold(hold,ln)||lastTx?.plan||'-',startDate,portSeries};
+  return{tot,prev,cost,pnl,pp,dc,dp,navDt:ln?.date?fDt(ln.date):'-',maxDD,ddEnd,peakValue,peakDate,peakProfit,peakProfitDate,peakProfitValue,peakProfitCost,cagr,carryValue,yearsHeld,daysHeld,annVol,sharpe,sortino,calmar,irr,gpfIrr,taxYears,winRate,winDays,totalDays:rets.length,bestDay,worstDay,avgMonthly,txCount:cashDeposits.length,currentPlan:_currentPlanFromHold(hold,ln)||lastTx?.plan||'-',startDate,portSeries};
 }
 // IRR via Newton-Raphson with bisection fallback. cashFlows: [{date, amount}] (deposits negative).
 // Returns annualized %, or null if no convergence.
@@ -5461,7 +5491,7 @@ function renderPortCards(hold,a){
     {l:'Peak Profit',v:a.peakProfit!=null?fmtS(a.peakProfit)+' ฿':'-',s:(a.peakProfitCost>0?fmtS((a.peakProfit/a.peakProfitCost)*100)+'% จากต้นทุน · ':'')+fDt(a.peakProfitDate),c:a.peakProfit>=0?'cG':'cr',clr:a.peakProfit>=0?'var(--green)':'var(--red)'},
     {l:'Max Drawdown',v:fmt(a.maxDD,2)+'%',s:'ต่ำสุด ณ '+fDt(a.ddEnd),c:'cr',clr:a.maxDD<0?'var(--red)':'var(--t2)'},
     {l:'CAGR (Simple)',v:a.cagr!=null?fmtS(a.cagr)+'%':'-',s:a.carryValue>0?'lump sum · ยอดยกมา ฿'+fmt(a.carryValue,0):'(สมมติ lump sum)',c:a.cagr>=0?'cG':'cr',clr:a.cagr!=null?co(a.cagr):'var(--t2)'},
-    {l:'IRR (Money-weighted)',v:a.irr!=null?fmtS(a.irr)+'%':'-',s:a.carryValue>0?'DCA · ตั้งแต่ '+fDt(a.startDate):'ผลตอบแทนจริง DCA',c:a.irr>=0?'cG':'cr',clr:a.irr!=null?co(a.irr):'var(--t2)'},
+    {l:'IRR (Money-weighted)',v:a.irr!=null?fmtS(a.irr)+'%':'-',s:a.carryValue>0?'DCA · ตั้งแต่ '+fDt(a.startDate):'ผลตอบแทนจริง DCA'+(a.gpfIrr?'<br>แบบ กบข (ณ '+fDt(a.gpfIrr.date)+'): <b>'+fmtS(a.gpfIrr.irr)+'%</b>':''),c:a.irr>=0?'cG':'cr',clr:a.irr!=null?co(a.irr):'var(--t2)'},
     {l:'Volatility (ปี)',v:a.annVol>0?fmt(a.annVol,2)+'%':'-',s:'ความผันผวน Annualized',c:'cp',clr:'var(--purple)'},
     {l:'Sharpe Ratio',v:a.sharpe!=null?fmt(a.sharpe,2):'-',s:a.sharpe>=1?'ดีมาก':a.sharpe>=0.5?'ดี':'พอใช้',c:'cp',clr:'var(--purple)'},
     {l:'Sortino Ratio',v:a.sortino!=null?fmt(a.sortino,2):'-',s:'ปรับเฉพาะ downside',c:'cp',clr:'var(--purple)'},
@@ -7984,6 +8014,10 @@ const CHANGELOG_DATA = {
   ],
   port: [
     {date:'2026-12-29 · v31', groups:[
+      {title:'การ์ด IRR: เพิ่มบรรทัด "แบบ กบข"', items:[
+        'แสดง IRR ณ วันที่ กบข ใช้คิด เพื่อเทียบกับแอป My GPF ได้ตรงๆ · กบข คำนวณทุกวันเสาร์จากยอด 3 วันทำการก่อนหน้า ส่วนตัวเลขใหญ่ยังคิดจาก NAV ล่าสุดเหมือนเดิม',
+        'ตรวจกับ My GPF: ยอด ณ 23 ธ.ค. 2026 ได้ 3.53% เท่ากัน · พอร์ตที่มีแถว <code>ยอดยกมา</code> ไม่แสดงบรรทัดนี้ เพราะไม่มีประวัติฝากตั้งแต่เริ่ม'
+      ]},
       {title:'การ์ดภาษีประหยัด: เลือกปีและฐานภาษีได้', items:[
         '<b>เดิม:</b> คิด 20% ตายตัวกับเงินสะสมทุกปีรวมกัน',
         '<b>ใหม่:</b> เลือกปีภาษี (ทุกปี หรือรายปี พ.ศ.) และฐานภาษี 0–35% ได้ในการ์ด · แต่ละปีจำฐานของตัวเอง และ &quot;ทุกปี&quot; รวมตามฐานของแต่ละปี · เลือกฐานตอนอยู่ที่ &quot;ทุกปี&quot; = ตั้งทับทุกปี · ค่าเริ่มต้นยังเป็น 20% ตัวเลขจึงเท่าเดิมจนกว่าจะเลือก',
