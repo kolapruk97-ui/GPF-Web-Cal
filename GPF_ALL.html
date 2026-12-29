@@ -641,6 +641,9 @@ input.auto-readonly, input[type="date"].auto-readonly, select.auto-readonly { po
 .clbl { font-size: 10px; color: var(--t3); font-family: var(--mono); letter-spacing: .5px; text-transform: uppercase; margin-bottom: 4px; }
 .cval { font-size: 19px; font-weight: 700; font-family: var(--mono); letter-spacing: -.5px; line-height: 1.2; }
 .csub { font-size: 11px; color: var(--t2); margin-top: 3px; }
+.tax-pick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.tax-pick select { flex: 1 1 88px; min-width: 0; background: var(--bg-2); color: var(--t1); border: 1px solid var(--b2); border-radius: 6px; padding: 6px 8px; font-family: var(--mono); font-size: 12px; cursor: pointer; }
+.tax-pick select:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
 @media(max-width:900px) { .pie-grid { grid-template-columns: 1fr !important; } }
 .ccrd { background: var(--bg-1); border: 1px solid var(--b1); border-radius: 12px; padding: 15px; }
 .chart-box { position: relative; width: 100%; }
@@ -850,6 +853,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
   .clbl { font-size: 9px; }
   .cval { font-size: 15px; }
   .csub { font-size: 10px; }
+  .tax-pick select { min-height: 44px; font-size: 16px; }
 
   /* CHARTS */
   .ccrd { padding: 10px; }
@@ -5073,6 +5077,60 @@ function calcCarryIn(nav,tx){
   }
   return out;
 }
+// ================================================================
+//  ภาษีประหยัด — เงินที่สมาชิกจ่ายเอง (สะสม + ส่วนเพิ่ม) รายปีภาษี × ฐานภาษีของปีนั้น
+//  แถวยอดยกมา = เงินสะสมหลายปีรวมกัน ไม่รู้ว่าปีไหนเท่าไหร่ → แยกเป็นรายการ 'carry' ไม่ปนกับปีที่ยกมา
+//  เป็นค่าประมาณ: คูณฐานเดียวทั้งก้อน (ไม่คิดกรณีลดหย่อนแล้วข้ามขั้น / เพดานลดหย่อน)
+// ================================================================
+const TAX_RATES=[0,5,10,15,20,25,30,35], TAX_RATE_DEFAULT=20, TAX_KEY='gpf_tax_v31';
+function calcTaxYears(tx){
+  const m={};
+  for(const t of tx){
+    if(t.type!=='เงินนำส่ง')continue;
+    const amt=(t.accum||0)+(t.extra||0);if(!amt)continue;
+    const k=(t.note||'').includes('ยอดยกมา')?'carry':String(t.date.getFullYear());
+    m[k]=(m[k]||0)+amt;
+  }
+  // ปีล่าสุดก่อน · ยอดยกมาท้ายสุด
+  return Object.keys(m).sort((a,b)=>a==='carry'?1:b==='carry'?-1:b-a).map(k=>({key:k,amount:m[k]}));
+}
+// ค่าที่เลือก: {sel:'all'|ปี|'carry', def:ฐานที่ใช้กับปีที่ไม่ได้ตั้งเอง, y:{ปี:ฐาน}}
+function loadTaxPref(){
+  let p={};try{p=JSON.parse(localStorage.getItem(TAX_KEY)||'{}')||{};}catch(e){}
+  const y={};for(const[k,v]of Object.entries(p.y||{}))if(TAX_RATES.includes(v))y[k]=v;
+  return{sel:typeof p.sel==='string'?p.sel:'all',def:TAX_RATES.includes(p.def)?p.def:TAX_RATE_DEFAULT,y};
+}
+const taxRateOf=(pref,key)=>pref.y[key]??pref.def;
+function calcTaxSaved(taxYears,pref){
+  const sel=taxYears.some(r=>r.key===pref.sel)?pref.sel:'all';
+  const rows=sel==='all'?taxYears:taxYears.filter(r=>r.key===sel);
+  const rates=[...new Set(rows.map(r=>taxRateOf(pref,r.key)))];
+  return{sel,amount:rows.reduce((s,r)=>s+r.amount,0),saved:rows.reduce((s,r)=>s+r.amount*taxRateOf(pref,r.key)/100,0),
+    rate:rates.length===1?rates[0]:rates.length?null:pref.def};   // null = แต่ละปีใช้ฐานไม่เท่ากัน
+}
+let _taxYears=[];
+function renderTaxCard(taxYears){
+  if(taxYears)_taxYears=taxYears;
+  const box=el('tax-card');if(!box)return;
+  const r=calcTaxSaved(_taxYears,loadTaxPref()),all=r.sel==='all';
+  const opt=(v,l,on)=>'<option value="'+v+'"'+(on?' selected':'')+'>'+l+'</option>';
+  const yl=k=>k==='carry'?'ยอดยกมา':'ปี '+(+k+543);
+  box.innerHTML='<div class="clbl">ภาษีประหยัด</div><div class="cval" style="color:var(--teal)">~฿'+fmt(r.saved,0)+'</div>'
+    +'<div class="csub">จาก ฿'+fmt(r.amount,0)+' · เงินสะสม + ส่วนเพิ่ม</div>'
+    +'<div class="tax-pick"><select id="tax-year" aria-label="ปีภาษี" onchange="setTaxYear(this.value)">'
+    +opt('all','ทุกปี',all)+_taxYears.map(x=>opt(x.key,yl(x.key),x.key===r.sel)).join('')+'</select>'
+    +'<select id="tax-rate" aria-label="ฐานภาษี" onchange="setTaxRate(this.value)">'
+    +(r.rate==null?'<option value="" selected disabled>ฐานต่างกัน</option>':'')
+    +TAX_RATES.map(x=>opt(x,'ฐาน '+x+'%'+(all?' ทุกปี':''),x===r.rate)).join('')+'</select></div>';
+}
+function _saveTaxPref(p){try{localStorage.setItem(TAX_KEY,JSON.stringify(p));}catch(e){}renderTaxCard();}
+function setTaxYear(v){const p=loadTaxPref();p.sel=v;_saveTaxPref(p);}
+function setTaxRate(v){
+  const r=Number(v);if(v===''||!TAX_RATES.includes(r))return;
+  const p=loadTaxPref(),{sel}=calcTaxSaved(_taxYears,p);
+  if(sel==='all'){p.def=r;p.y={};}else p.y[sel]=r;
+  _saveTaxPref(p);
+}
 function calcAnalytics(hold,nav,tx){
   const ln=nav[nav.length-1],pn=nav[nav.length-2];
   const portSeries=[];
@@ -5158,11 +5216,9 @@ function calcAnalytics(hold,nav,tx){
   for(const c of carryIn){cashFlows.push({date:c.date,amount:-c.gain});}
   if(ln&&tot>0)cashFlows.push({date:ln.date,amount:tot});
   const irr=calcIRR(cashFlows);
-  // Tax savings (Thai PIT): GPF deductible up to 500k/yr (or 15% of income).
-  // Assume 20% marginal rate as approximation. taxSaved = sum of member contributions × 20%
-  const memberDeductible=txDeposits.reduce((s,t)=>s+(t.accum||0)+(t.extra||0),0);
-  const taxSaved=memberDeductible*0.20;
-  return{tot,prev,cost,pnl,pp,dc,dp,navDt:ln?.date?fDt(ln.date):'-',maxDD,ddEnd,peakValue,peakDate,peakProfit,peakProfitDate,peakProfitValue,peakProfitCost,cagr,carryValue,yearsHeld,daysHeld,annVol,sharpe,sortino,calmar,irr,taxSaved,memberDeductible,winRate,winDays,totalDays:rets.length,bestDay,worstDay,avgMonthly,txCount:cashDeposits.length,currentPlan:_currentPlanFromHold(hold,ln)||lastTx?.plan||'-',startDate,portSeries};
+  // ภาษีประหยัด: เงินสะสม + สะสมส่วนเพิ่ม แยกตามปีภาษี (ฐานภาษีเลือกที่การ์ด — ดู calcTaxSaved)
+  const taxYears=calcTaxYears(tx);
+  return{tot,prev,cost,pnl,pp,dc,dp,navDt:ln?.date?fDt(ln.date):'-',maxDD,ddEnd,peakValue,peakDate,peakProfit,peakProfitDate,peakProfitValue,peakProfitCost,cagr,carryValue,yearsHeld,daysHeld,annVol,sharpe,sortino,calmar,irr,taxYears,winRate,winDays,totalDays:rets.length,bestDay,worstDay,avgMonthly,txCount:cashDeposits.length,currentPlan:_currentPlanFromHold(hold,ln)||lastTx?.plan||'-',startDate,portSeries};
 }
 // IRR via Newton-Raphson with bisection fallback. cashFlows: [{date, amount}] (deposits negative).
 // Returns annualized %, or null if no convergence.
@@ -5417,12 +5473,12 @@ function renderPortCards(hold,a){
     {l:'Best Day',v:a.bestDay.date?fmtS(a.bestDay.ret)+'%':'-',s:a.bestDay.date?fDt(a.bestDay.date)+' · ฿'+fmtS(a.bestDay.val||0):'-',c:'cG',clr:'var(--green)'},
     {l:'Worst Day',v:a.worstDay.date?fmtS(a.worstDay.ret)+'%':'-',s:a.worstDay.date?fDt(a.worstDay.date)+' · ฿'+fmtS(a.worstDay.val||0):'-',c:'cr',clr:'var(--red)'},
     {l:'ระยะเวลาลงทุน',v:durStr,s:'เริ่ม '+fDt(a.startDate),c:'cg',clr:'var(--gold)'},
-    {l:'ภาษีประหยัด',v:'~฿'+fmt(a.taxSaved,0),s:'จาก ฿'+fmt(a.memberDeductible,0)+' · สมมติ 20% PIT',c:'ct',clr:'var(--teal)'},
   ];
   const mkCard=x=>'<div class="pc '+x.c+'"><div class="clbl">'+x.l+'</div><div class="cval" style="color:'+x.clr+'">'+x.v+'</div><div class="csub">'+x.s+'</div></div>';
   el('cards-row1').innerHTML=row1.map(mkCard).join('');
   el('cards-row2').innerHTML=row2.map(mkCard).join('');
-  el('cards-row3').innerHTML=row3.map(mkCard).join('');
+  el('cards-row3').innerHTML=row3.map(mkCard).join('')+'<div class="pc ct" id="tax-card"></div>';
+  renderTaxCard(a.taxYears);
 }
 function renderHold(hold,nav){
   const ln=nav[nav.length-1],pn=nav[nav.length-2];
@@ -7928,6 +7984,11 @@ const CHANGELOG_DATA = {
   ],
   port: [
     {date:'2026-12-29 · v31', groups:[
+      {title:'การ์ดภาษีประหยัด: เลือกปีและฐานภาษีได้', items:[
+        '<b>เดิม:</b> คิด 20% ตายตัวกับเงินสะสมทุกปีรวมกัน',
+        '<b>ใหม่:</b> เลือกปีภาษี (ทุกปี หรือรายปี พ.ศ.) และฐานภาษี 0–35% ได้ในการ์ด · แต่ละปีจำฐานของตัวเอง และ &quot;ทุกปี&quot; รวมตามฐานของแต่ละปี · เลือกฐานตอนอยู่ที่ &quot;ทุกปี&quot; = ตั้งทับทุกปี · ค่าเริ่มต้นยังเป็น 20% ตัวเลขจึงเท่าเดิมจนกว่าจะเลือก',
+        'แถว <code>ยอดยกมา</code> เป็นเงินหลายปีรวมกัน จึงแยกเป็นรายการของตัวเอง ไม่นับเป็นของปีที่ยกมา'
+      ]},
       {title:'Sharpe / Sortino / Volatility / Win Rate นับครบทุกวัน', items:[
         '<b>ปัญหา:</b> สถิติรายวันข้ามทุกวันที่มีเงินเข้าหรือเปลี่ยนแผน → ผลตอบแทนของวันนั้นหายไป ค่าคลาด',
         '<b>แก้:</b> ใช้ผลตอบแทนรายวันแบบ TWR (หักเงินนำส่งของวันนั้น) ครบทุกวัน ฐานเดียวกับ Max DD และ P&amp;L Annual · Best/Worst Day ใช้ชุดเดียวกัน · มูลค่า กำไร IRR CAGR Max DD ไม่เปลี่ยน'
