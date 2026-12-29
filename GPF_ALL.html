@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.gstatic.com https://cdnjs.cloudflare.com https://docs.google.com https://*.googleusercontent.com; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com;">
-<title>GPF Live Trade v31</title>
+<title>GPF Live Trade v31.13</title>
 <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
@@ -970,7 +970,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
     <div class="logo-box">
       <div class="logo-icon">กบข</div>
       <div>
-        <div class="logo-text">GPF Live Trade <span style="color:var(--gold);font-family:var(--mono);font-size:13px">v31</span></div>
+        <div class="logo-text">GPF Live Trade <span style="color:var(--gold);font-family:var(--mono);font-size:13px" id="app-ver">v31.13</span></div>
         <div class="logo-sub">Hierarchical Regime · FRED via Google Sheet · v7.31</div>
       </div>
     </div>
@@ -8046,6 +8046,9 @@ const CHANGELOG_DATA = {
   ],
   port: [
     {date:'2026-12-29 · v31', groups:[
+      {title:'ชื่อแอปแสดงเลขรุ่นเต็ม', items:[
+        'หัวแอปและชื่อแท็บเบราว์เซอร์แสดงเลขเดียวกับรุ่นที่ deploy (เดิมเขียนแค่ v31) · สคริปต์ deploy ใส่เลขให้เอง ไม่ต้องแก้มือ'
+      ]},
       {title:'โหลดเร็วขึ้น: ไม่ต้องรอ FRED / MACRO', items:[
         '<b>เดิม:</b> โหลด DATABASE → TRANSACTION → FRED ทีละตัวแล้วค่อยแสดงผล · FRED ช้าหรือค้าง (สูงสุด 30 วินาที) ทุกแท็บต้องรอ',
         '<b>ใหม่:</b> โหลดทั้ง 3 ตัวพร้อมกัน · DATABASE + TRANSACTION มาครบ แสดง Portfolio / NAV / Simulation ทันที · FRED โหลดต่อเบื้องหลัง มีป้ายสถานะของตัวเอง',
