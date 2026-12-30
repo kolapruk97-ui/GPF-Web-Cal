@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.gstatic.com https://cdnjs.cloudflare.com https://docs.google.com https://*.googleusercontent.com; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com;">
-<title>GPF Live Trade v31.15</title>
+<title>GPF Live Trade v31.16</title>
 <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
@@ -976,7 +976,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
     <div class="logo-box">
       <div class="logo-icon">กบข</div>
       <div>
-        <div class="logo-text">GPF Live Trade <span style="color:var(--gold);font-family:var(--mono);font-size:13px" id="app-ver">v31.15</span></div>
+        <div class="logo-text">GPF Live Trade <span style="color:var(--gold);font-family:var(--mono);font-size:13px" id="app-ver">v31.16</span></div>
         <div class="logo-sub">Hierarchical Regime · FRED via Google Sheet · v7.31</div>
       </div>
     </div>
@@ -1286,7 +1286,9 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
     </div>
   </div>
   <div id="port-dash">
+    <div id="load-warn" style="display:none"></div>
     <div id="nav-stale-warn" style="display:none"></div>
+    <div id="nav-gap-warn" style="display:none"></div>
     <div id="tx-data-warn" style="display:none"></div>
     <div class="sec">📊 ภาพรวม Portfolio</div>
     <div class="pcards pcards6" id="cards-row1"></div>
@@ -1521,6 +1523,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
     </div>
   </div>
   <div class="nav-section" id="sim-crisis-sec" style="margin-top:18px"></div>
+  <div class="nav-section" id="sim-mcpos-sec" style="margin-top:18px"></div>
   <div class="nav-section" id="sim-mc-sec" style="margin-top:18px"></div>
 </div>
 </div>
@@ -1930,7 +1933,7 @@ function _fredCellDate(cell){
     if(n >= 20000 && n <= 80000) return _fredSerialToISO(n);       // Google serial
   }
   const d = new Date(s);
-  return isNaN(d) ? null : d.toISOString().slice(0,10);
+  return isNaN(d) ? null : _isoLocal(d);
 }
 async function fetchFredFromSheet(rawUrl,noCache){
   const url = buildCsvUrl(rawUrl, 'FRED');
@@ -1993,6 +1996,27 @@ async function _fetchAllFredNow(forceRefresh,isLatest) {
 // ================================================================
 //  NAV PARSERS
 // ================================================================
+// วันที่ตามเวลาเครื่อง → YYYY-MM-DD (toISOString เป็นเวลาสากล → เวลาไทยเร็วไป 1 วันตอนเที่ยงคืน–7 โมง)
+function _isoLocal(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+// ★ NAV ขาดบางวัน (ช่องว่าง/0) → ใช้ค่าวันก่อนหน้า · แหล่งเดียวของการเติม NAV ใช้กับทุกแท็บ
+//   ขาดกลางทาง = เติมเสมอ · ขาดท้ายข้อมูล = เติมถ้าไม่เกิน NAV_GAP_TAIL แถว หรือเป็นกองที่ถืออยู่ (นานกว่านั้น = กองปิด ไม่ยืดเส้น)
+const NAV_GAP_TAIL=5;
+let NAV_GAPS=[];   // [{f,i,n}] กอง · แถวแรกที่ขาด · จำนวนแถว
+function _fillNavGaps(rows,held){
+  const gaps=[],ok=v=>v!=null&&v>0,last={};
+  rows.forEach((r,i)=>{for(const f in r)if(ok(r[f])){
+    const L=last[f];if(L!=null&&i-L>1){for(let j=L+1;j<i;j++)rows[j][f]=rows[L][f];gaps.push({f,i:L+1,n:i-L-1});}
+    last[f]=i;}});
+  for(const f in last){const L=last[f],n=rows.length-1-L;
+    if(n>0&&(n<=NAV_GAP_TAIL||held.has(f))){for(let j=L+1;j<rows.length;j++)rows[j][f]=rows[L][f];gaps.push({f,i:L+1,n});}}
+  return gaps;
+}
+function applyNavGaps(){
+  const u={};for(const t of TX_PORT)for(const[f,a]of Object.entries(t.amounts))u[f]=(u[f]||0)+a.u;
+  const held=new Set(Object.keys(u).filter(f=>Math.abs(u[f])>=0.0001));
+  NAV_GAPS=_fillNavGaps(NAV_PORT.map(n=>n.funds),held);
+  if(NAV_SIGNAL&&NAV_SIGNAL.navMatrix)_fillNavGaps(NAV_SIGNAL.navMatrix,held);
+}
 function loadNavFromCSV(csvText){
   const rows=parseCSV(csvText);
   if(rows.length<2)throw new Error('Sheet ว่างเปล่า');
@@ -2008,7 +2032,7 @@ function loadNavFromCSV(csvText){
     const row=rows[i];const rawDate=row[dateCol];if(!rawDate)continue;
     const d=new Date(rawDate);if(isNaN(d.getTime()))continue;
     const navRow={};
-    plans.forEach(plan=>{const v=parseFloat(row[planCols[plan]]);navRow[plan]=isNaN(v)?null:v;});
+    plans.forEach(plan=>{const v=parseFloat(row[planCols[plan]]);navRow[plan]=v>0?v:null;});
     rowsRaw.push({d,navRow});
   }
   if(rowsRaw.length===0)throw new Error('ไม่พบแถวข้อมูลที่ parse ได้');
@@ -2022,7 +2046,7 @@ function parseNav(csv){
   for(let i=1;i<rows.length;i++){
     const r=rows[i];const d=pDt(r[0]);if(!d)continue;
     const funds={};
-    for(let j=1;j<hdrs.length;j++){const k=hdrs[j]?.trim();if(!k)continue;const v=pNum(r[j]);if(v!=null)funds[k]=v;}
+    for(let j=1;j<hdrs.length;j++){const k=hdrs[j]?.trim();if(!k)continue;const v=pNum(r[j]);if(v!=null&&v>0)funds[k]=v;}
     res.push({date:d,funds});
   }
   return res.sort((a,b)=>a.date-b.date);
@@ -3604,6 +3628,7 @@ function updateQuotaBar(){
 //  LOAD ALL
 // ================================================================
 let _loadSeq=0;
+let _loadedDbId='',_loadedTxId='',LOAD_WARN='';   // ชีตที่ข้อมูลบนจอมาจาก → โหลดใหม่ไม่ได้ก็แสดงของเดิมต่อ (เฉพาะชีตเดิม กันโชว์พอร์ตผิดคน)
 async function loadAll(forceRefresh){
   const dbId=el('cfg-db-id').value.trim();
   const dbSheet='Database';
@@ -3620,12 +3645,12 @@ async function loadAll(forceRefresh){
   const fredP=loadFredBg(forceRefresh);
   setBadgeCfg('db','testing','กำลังโหลด...');
   const dbP=fetchSheet(dbId,dbSheet,forceRefresh);
-  let txP=Promise.resolve(null);
+  let txP=Promise.resolve(null),txErr='';
   if(txId){
     setBadgeCfg('tx','testing','กำลังโหลด...');
     txP=fetchSheet(txId,txSheet,forceRefresh).then(parseTx).then(
       tx=>{if(live())setBadgeCfg('tx','ok','โหลดสำเร็จ ('+tx.length+' รายการ)');return tx;},
-      e=>{if(live())setBadgeCfg('tx','err','โหลดไม่ได้: '+e.message.substring(0,30));return [];});
+      e=>{if(live())setBadgeCfg('tx','err','โหลดไม่ได้: '+e.message.substring(0,30));txErr=e.message;return _loadedTxId===txId?TX_PORT:[];});
   }
   try{
     const [dbCsv,tx]=await Promise.all([dbP,txP]);
@@ -3634,6 +3659,9 @@ async function loadAll(forceRefresh){
       NAV_SIGNAL=loadNavFromCSV(dbCsv);cachedDates=NAV_SIGNAL.dates;
       NAV_PORT=parseNav(dbCsv);
       if(tx)TX_PORT=tx;
+      applyNavGaps();
+      _loadedDbId=dbId;if(txId)_loadedTxId=txErr&&!TX_PORT.length?'':txId;
+      LOAD_WARN=!txErr?'':TX_PORT.length?'โหลด Transaction ไม่ได้ — แสดงรายการเดิมที่โหลดไว้ก่อนหน้า':'โหลด Transaction ไม่ได้ — ยอดพอร์ตจึงว่าง';
       if(NAV_PORT.length>0){
         const lastNavRow=NAV_PORT[NAV_PORT.length-1];
         const navDateStr=new Date(lastNavRow.date).toLocaleDateString('th-TH-u-ca-gregory',{day:'numeric',month:'short',year:'numeric'});
@@ -3644,7 +3672,7 @@ async function loadAll(forceRefresh){
       const dp=el('hist-date');
       if(dp&&cachedDates.length>0){
         dp.min=cachedDates[MIN_HIST_DAYS]||cachedDates[0];
-        dp.max=new Date().toISOString().slice(0,10);
+        dp.max=_isoLocal(new Date());
         if(!dp.value)dp.value=cachedDates[cachedDates.length-1];
       }
       if(NAV_PORT.length>0){renderPortAll();if(el('tab-nav').classList.contains('active'))renderNavTab();if(el('tab-sim')&&el('tab-sim').classList.contains('active'))renderSimTab();}else{showPortErr('ไม่พบข้อมูล NAV ใน Database sheet');}
@@ -3655,7 +3683,11 @@ async function loadAll(forceRefresh){
       saveCfg();
     }
   }catch(e){
-    if(live()){showPortErr(e.message);setBadgeCfg('db','err',e.message.substring(0,40));}
+    if(live()){
+      setBadgeCfg('db','err',e.message.substring(0,40));
+      if(NAV_PORT.length&&_loadedDbId===dbId&&(!txId||_loadedTxId===txId)){LOAD_WARN='โหลดข้อมูลใหม่ไม่ได้ — แสดงข้อมูลเดิมที่โหลดไว้ก่อนหน้า ('+e.message+')';renderLoadWarn();showPortDash();}
+      else showPortErr(e.message);
+    }
   }finally{if(live())setLoadLoading(false);}
   await fredP;   // หน้าจอแสดงไปแล้ว · รอตรงนี้เพื่อให้ผู้เรียก (test) รู้ว่าครบทุกตัว
 }
@@ -3708,8 +3740,9 @@ async function handleFiles(e){
     NAV_SIGNAL=loadNavFromCSV(dbCsv);cachedDates=NAV_SIGNAL.dates;
     NAV_PORT=parseNav(dbCsv);
     if(txFile){TX_PORT=parseTx(await txFile.text());}
+    applyNavGaps();_loadedDbId=_loadedTxId='';LOAD_WARN='';
     el('run-btn').disabled=false;el('date-nav').style.display='flex';
-    if(NAV_PORT.length>0){renderPortAll();if(el('tab-nav').classList.contains('active'))renderNavTab();}else showPortErr('ไม่พบข้อมูล NAV');
+    if(NAV_PORT.length>0){renderPortAll();if(el('tab-nav').classList.contains('active'))renderNavTab();if(el('tab-sim').classList.contains('active'))renderSimTab();}else showPortErr('ไม่พบข้อมูล NAV');
   }catch(err){showPortErr(err.message);}
   finally{setLoadLoading(false);e.target.value='';}
 }
@@ -3782,7 +3815,7 @@ function setViewMode(mode){
     histRunBtn.disabled=false;
     el('hist-run-txt').textContent='📅 รัน Signal ย้อนหลัง';
     const dp=el('hist-date');
-    if(cachedDates.length>0){dp.min=cachedDates[MIN_HIST_DAYS]||cachedDates[0];dp.max=new Date().toISOString().slice(0,10);if(!dp.value||dp.value<dp.min)dp.value=cachedDates[cachedDates.length-1];}
+    if(cachedDates.length>0){dp.min=cachedDates[MIN_HIST_DAYS]||cachedDates[0];dp.max=_isoLocal(new Date());if(!dp.value||dp.value<dp.min)dp.value=cachedDates[cachedDates.length-1];}
   }else if(mode==='sim'){
     if(simBtn)simBtn.className='date-nav-btn sim-active';
     if(simPanel)simPanel.classList.add('show');
@@ -3796,7 +3829,7 @@ function setViewMode(mode){
     if(cachedDates.length>0){
       const min=cachedDates[MIN_HIST_DAYS]||cachedDates[0];
       const maxEntry=cachedDates[cachedDates.length-1];
-      const maxView=new Date().toISOString().slice(0,10);
+      const maxView=_isoLocal(new Date());
       if(dp1){dp1.min=min;dp1.max=maxEntry;if(!dp1.value)dp1.value=maxEntry;}
       if(dp2){dp2.min=min;dp2.max=maxView;if(!dp2.value)dp2.value=maxView;}
     }
@@ -3989,7 +4022,7 @@ async function runSignal(){
     if(dateNav){
       dateNav.style.display='flex';
       const dp=el('hist-date');
-      if(dp){dp.min=dates[MIN_HIST_DAYS]||dates[0];dp.max=new Date().toISOString().slice(0,10);
+      if(dp){dp.min=dates[MIN_HIST_DAYS]||dates[0];dp.max=_isoLocal(new Date());
         if(isHistory&&histDateVal)dp.value=histDateVal;
         else if(!dp.value)dp.value=dates[dates.length-1];}
     }
@@ -4313,7 +4346,7 @@ async function runSignal(){
       if (!simEntryStr) throw new Error('กรุณาเลือกวันที่เข้าแผน (Entry) ใน Simulation');
       const simEntryDate0 = new Date(simEntryStr); simEntryDate0.setHours(0,0,0,0);
       if(TX_PORT.length > 0 && simEntryDate0 < TX_PORT[0].date){
-        throw new Error('วันที่เข้าแผน (Entry) ต้องไม่ก่อนรายการ Transaction แรก ('+TX_PORT[0].date.toISOString().slice(0,10)+')');
+        throw new Error('วันที่เข้าแผน (Entry) ต้องไม่ก่อนรายการ Transaction แรก ('+_isoLocal(TX_PORT[0].date)+')');
       }
       const simAlloc = getSimAlloc();
       const simAllocName = getSimAllocName();
@@ -5399,7 +5432,20 @@ function renderNavStaleWarn(nav){
   box.style.display='';
 }
 
+function _amberBox(id,title,body){
+  const box=el(id);if(!box)return;
+  if(!title){box.style.display='none';box.innerHTML='';return;}
+  box.innerHTML='<div style="padding:12px 14px;border-radius:8px;background:rgba(255,171,0,.08);border:1px solid rgba(255,171,0,.35);margin-bottom:12px;font-size:12px;line-height:1.6"><div style="font-weight:700;color:var(--amber)">⚠️ '+title+'</div>'+(body?'<div style="color:var(--t2)">'+body+'</div>':'')+'</div>';
+  box.style.display='';
+}
+function renderLoadWarn(){_amberBox('load-warn',esc(LOAD_WARN));}
+function renderNavGapWarn(){
+  const g=[...NAV_GAPS].sort((a,b)=>b.i-a.i),nm=f=>(FM[f]&&FM[f].s)||f;
+  _amberBox('nav-gap-warn',g.length?'NAV ขาด '+g.length+' จุด — ใช้ค่าของวันก่อนหน้าแทน':'',
+    g.slice(0,5).map(x=>esc(nm(x.f))+' '+fDt(NAV_PORT[x.i].date)+(x.n>1?' ('+x.n+' วัน)':'')).join(' · ')+(g.length>5?' · อีก '+(g.length-5)+' จุด':'')+' · เติม NAV ในชีตแล้วโหลดใหม่');
+}
 function renderPortAll(){
+  renderLoadWarn();renderNavGapWarn();
   const hold=calcHold(TX_PORT);
   const analytics=calcAnalytics(hold,NAV_PORT,TX_PORT);
   renderTxDataWarn(TX_PORT);
@@ -6282,7 +6328,7 @@ function renderContribPie(tx,nav,hold){
   const dEl=el('contrib-date');if(dEl)dEl.textContent='· ณ '+fDt(ln.date);
   // Legend table below
   const legend=el('contrib-legend');if(!legend)return;
-  const mPct=(s.memberValue/s.total*100).toFixed(1),gPct=(s.govValue/s.total*100).toFixed(1);
+  const pc=x=>(s.total>0?x/s.total*100:0).toFixed(1),mPct=pc(s.memberValue),gPct=pc(s.govValue);
   const mProfClr=s.memberProfit>=0?'var(--green)':'var(--red)';
   const gProfClr=s.govProfit>=0?'var(--green)':'var(--red)';
   // Colored bullet helper: matches slice color in pie chart
@@ -7264,6 +7310,7 @@ async function renderSimTab(force){
   await loadForwardLog(force);
   renderForward();
   if(typeof renderCrisis==='function')renderCrisis();
+  if(typeof renderMCPos==='function')renderMCPos();
   if(typeof renderMC==='function')renderMC();
 }
 
@@ -7458,13 +7505,18 @@ let MC_SEL=MC_PLANS_DEFAULT.slice(), MC_YEARS=5, MC_MODE='hist', MC_RESULT=null,
 function _rng(seed){let a=seed>>>0;return()=>{a=(a+0x6D2B79F5)>>>0;let t=a;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return((t^(t>>>14))>>>0)/4294967296;};}
 // NAV รายวัน → ผลตอบแทนรายเดือนของแต่ละกอง {months:['2023-04',…], r:{F:[…]}} (null = ไม่มีข้อมูลเดือนนั้น)
 function monthlyReturns(nav,funds){
-  const lastBy={};   // 'YYYY-MM' → แถว NAV วันสุดท้ายของเดือน
+  const e=_monthEnds(nav),r={};
+  for(const f of funds){r[f]=[];for(let i=1;i<e.length;i++){const a=e[i-1].row.funds[f],b=e[i].row.funds[f];r[f].push(a>0&&b>0?b/a-1:null);}}
+  return{months:e.slice(1).map(x=>x.ym),r};
+}
+// แถว NAV วันสุดท้ายของแต่ละเดือน [{ym:'YYYY-MM',row}] เรียงเวลา
+// เดือนล่าสุดที่ยังไม่จบ (NAV ล่าสุดก่อนวันที่ 20) ไม่นับ — ไม่งั้นได้ "เดือน" ที่มีแค่ไม่กี่วัน
+function _monthEnds(nav){
+  const lastBy={};
   for(const n of nav){const k=n.date.getFullYear()+'-'+String(n.date.getMonth()+1).padStart(2,'0');lastBy[k]=n;}
-  let months=Object.keys(lastBy).sort();const r={};
-  // เดือนล่าสุดที่ยังไม่จบ (NAV ล่าสุดก่อนวันที่ 20) ไม่นับ — ไม่งั้นได้ "เดือน" ที่มีแค่ไม่กี่วัน
-  if(months.length&&lastBy[months[months.length-1]].date.getDate()<20)months=months.slice(0,-1);
-  for(const f of funds){r[f]=[];for(let i=1;i<months.length;i++){const a=lastBy[months[i-1]].funds[f],b=lastBy[months[i]].funds[f];r[f].push(a>0&&b>0?b/a-1:null);}}
-  return{months:months.slice(1),r};
+  const e=Object.keys(lastBy).sort().map(ym=>({ym,row:lastBy[ym]}));
+  if(e.length&&e[e.length-1].row.date.getDate()<20)e.pop();
+  return e;
 }
 // ผลตอบแทนรายเดือนของแผนผสม (ปรับสัดส่วนกลับทุกเดือน) บนเดือนที่ทุกกองมีข้อมูล
 function planMonthly(mr,alloc){
@@ -7624,7 +7676,8 @@ function renderMC(){
   if(R&&!R.err){const S=MC_MODE==='safe'?R.safe:R.hist;_mcLegend(S);_mcChart(S);}
 }
 let mcChart=null, MC_FOCUS=null;
-const _mcFmtB=v=>{const a=Math.abs(v);return '฿'+(a>=1e6?String(+(v/1e6).toFixed(a>=1e7?1:2))+'M':a>=1e3?Math.round(v/1e3)+'k':Math.round(v));};   // ฿1M · ฿1.2M · ฿1.14M
+const _mcFmtK=v=>{const a=Math.abs(v);return(v<0?'−':'')+(a>=1e6?+(a/1e6).toFixed(2)+'M':a?+(a/1e3).toFixed(2)+'k':'0')+' ฿';};   // 10k ฿ · 2.5k ฿ · −5k ฿
+const _mcFmtKr=v=>_mcFmtK(Math.round(v/1e3)*1e3);   // ป้ายปลายเส้น: ปัดเป็นหลักพัน
 const _mcShort=n=>n.split(' (')[0];
 function setMCFocus(n){MC_FOCUS=n;const R=MC_RESULT;if(R&&!R.err){_mcLegend(MC_MODE==='safe'?R.safe:R.hist);_mcChart(MC_MODE==='safe'?R.safe:R.hist);}}
 // ปุ่มเลือกแผนที่จะดูกรวย + legend แบบ HTML (ไม่ใช้ legend ของ Chart.js — 6 รายการเล็กๆ อ่านยาก)
@@ -7653,6 +7706,18 @@ const _mcEndLabels={id:'mcEndLabels',afterDatasetsDraw(c){
     ctx.fillStyle=it.c;ctx.fillText(it.t,x,y);
   }
   ctx.restore();}};
+// เส้นและแถบของกรวย (ใช้ร่วมกราฟมองไปข้างหน้า + กราฟตำแหน่งพอร์ตจริง) · col(i) = ข้อมูลของ percentile ที่ i ใน [P5,P25,P50,P75,P95]
+function _mcBandDs(col){
+  const TEAL='#2dd4bf';
+  return[
+    {label:'P95',data:col(4),borderColor:'rgba(45,212,191,.35)',borderWidth:1,backgroundColor:'rgba(45,212,191,.14)',fill:'+1',pointRadius:0,tension:.25},
+    {label:'P5',data:col(0),borderColor:'rgba(45,212,191,.35)',borderWidth:1,fill:false,pointRadius:0,tension:.25},
+    {label:'P75',data:col(3),borderColor:'transparent',borderWidth:0,backgroundColor:'rgba(45,212,191,.30)',fill:'+1',pointRadius:0,tension:.25},
+    {label:'P25',data:col(1),borderColor:'transparent',borderWidth:0,fill:false,pointRadius:0,tension:.25},
+    {label:'P50',data:col(2),borderColor:TEAL,borderWidth:2.5,fill:false,pointRadius:0,pointHoverRadius:4,tension:.25},
+  ];
+}
+const _niceStep=raw=>{const p10=Math.pow(10,Math.floor(Math.log10(raw)));return[1,2,2.5,5,10].map(m=>m*p10).find(x=>x>=raw);};
 function _mcChart(S){
   const cv=el('mc-chart');if(!cv||typeof Chart==='undefined')return;
   if(mcChart){try{mcChart.destroy();}catch(_){}mcChart=null;}
@@ -7660,13 +7725,7 @@ function _mcChart(S){
   const b=S.band[k],tm=S.bandT;                       // tm[j] = เดือนที่ของจุด j
   const labels=tm.map(t=>t);
   const col=(i)=>b.map(x=>Math.round(x[i]));
-  const TEAL='#2dd4bf';
-  const ds=[
-    {label:'P95',data:col(4),borderColor:'rgba(45,212,191,.35)',borderWidth:1,backgroundColor:'rgba(45,212,191,.14)',fill:'+1',pointRadius:0,tension:.25},
-    {label:'P5',data:col(0),borderColor:'rgba(45,212,191,.35)',borderWidth:1,fill:false,pointRadius:0,tension:.25},
-    {label:'P75',data:col(3),borderColor:'transparent',borderWidth:0,backgroundColor:'rgba(45,212,191,.30)',fill:'+1',pointRadius:0,tension:.25},
-    {label:'P25',data:col(1),borderColor:'transparent',borderWidth:0,fill:false,pointRadius:0,tension:.25},
-    {label:'P50',data:col(2),borderColor:TEAL,borderWidth:2.5,fill:false,pointRadius:0,pointHoverRadius:4,tension:.25},
+  const ds=[..._mcBandDs(col),
     {label:'เงินที่ใส่',data:tm.map(t=>Math.round(S.V0+S.monthly*t)),borderColor:'#8aa0b8',borderDash:[5,4],borderWidth:1.5,fill:false,pointRadius:0,tension:0},
   ];
   for(const n of S.names)if(n!==k)ds.push({label:'P50 '+_mcShort(n),data:S.band[n].map(x=>Math.round(x[2])),borderColor:'rgba(226,232,240,.45)',borderDash:[2,3],borderWidth:1.5,fill:false,pointRadius:0,tension:.25,_other:true});
@@ -7676,15 +7735,15 @@ function _mcChart(S){
   // ช่วงแกน Y: ล่าง = ต่ำกว่าค่าต่ำสุดเล็กน้อย (ไม่เริ่มที่ 0 → กรวยไม่แบน) · บน = เผื่อ 6% ไม่ให้ P95 ชนเพดาน
   const allV=ds.flatMap(d=>d.data);const vMin=Math.min(...allV),vMax=Math.max(...allV);
   // ปัดขอบแกนเป็นเลขกลม (1/2/2.5/5 × 10^n) — ไม่งั้นป้ายขอบเป็น ฿172k / ฿1.24M
-  const rawStep=(vMax-vMin)/6,p10=Math.pow(10,Math.floor(Math.log10(rawStep))),step=[1,2,2.5,5,10].map(m=>m*p10).find(x=>x>=rawStep);
+  const step=_niceStep((vMax-vMin)/6);
   const yMin=Math.max(0,Math.floor(vMin/step)*step),yMax=Math.ceil((vMax+(vMax-vMin)*0.04)/step)*step;   // มือถือ: ป้ายปลายเส้นเฉพาะ P95/P50/P5 ให้กราฟมีที่
   mcChart=new Chart(cv.getContext('2d'),{type:'line',data:{labels,datasets:ds},plugins:[_mcEndLabels],
-    options:{responsive:true,maintainAspectRatio:false,animation:false,layout:{padding:{right:narrow?66:96,top:6}},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,layout:{padding:{right:narrow?76:96,top:6}},
       interaction:{mode:'index',intersect:false},
       plugins:{legend:{display:false},
-        mcEndLabels:{items:[{v:lastB[4],t:'P95 '+_mcFmtB(lastB[4]),c:'#9fb3c8'},{v:lastB[2],t:'P50 '+_mcFmtB(lastB[2]),c:'#e8f4ff'},{v:lastB[0],t:'P5 '+_mcFmtB(lastB[0]),c:'#9fb3c8'}]
+        mcEndLabels:{items:[{v:lastB[4],t:'P95 '+_mcFmtKr(lastB[4]),c:'#9fb3c8'},{v:lastB[2],t:'P50 '+_mcFmtKr(lastB[2]),c:'#e8f4ff'},{v:lastB[0],t:'P5 '+_mcFmtKr(lastB[0]),c:'#9fb3c8'}]
           
-          .concat((narrow?[]:S.names.filter(n=>n!==k)).map(n=>{const v=S.band[n][S.band[n].length-1][2];return{v,t:_mcShort(n).replace('พอร์ตปัจจุบัน','พอร์ต')+' '+_mcFmtB(v),c:'rgba(226,232,240,.5)'};}))},
+          .concat((narrow?[]:S.names.filter(n=>n!==k)).map(n=>{const v=S.band[n][S.band[n].length-1][2];return{v,t:_mcShort(n).replace('พอร์ตปัจจุบัน','พอร์ต')+' '+_mcFmtKr(v),c:'rgba(226,232,240,.5)'};}))},
         tooltip:{backgroundColor:'rgba(10,18,30,.95)',borderColor:'rgba(45,212,191,.35)',borderWidth:1,padding:10,titleColor:'#e8f4ff',bodyColor:'#c8d6e5',displayColors:false,
           itemSort:(a,b)=>b.parsed.y-a.parsed.y,
           callbacks:{title:c=>{const t=tm[c[0].dataIndex];return t===0?'วันนี้':'ปีที่ '+Math.floor(t/12)+(t%12?' เดือน '+(t%12):'')+' ('+_mcShort(k)+')';},
@@ -7692,10 +7751,125 @@ function _mcChart(S){
       scales:{
         x:{type:'linear',min:0,max:S.months,grid:{color:'rgba(255,255,255,.04)',drawTicks:false},border:{display:false},
           ticks:{color:'#6b7f95',font:{size:11},maxRotation:0,stepSize:yrs<=3?6:12,padding:6,callback:v=>v===0?'วันนี้':(v%12===0?'ปี '+(v/12):'')}},
-        y:{min:yMin,max:yMax,grid:{color:'rgba(255,255,255,.06)',drawTicks:false},border:{display:false},ticks:{color:'#6b7f95',font:{size:11},padding:8,stepSize:step,callback:v=>_mcFmtB(v)}}}}});
+        y:{min:yMin,max:yMax,grid:{color:'rgba(255,255,255,.06)',drawTicks:false},border:{display:false},title:{display:!narrow,text:'มูลค่าพอร์ต',color:'#6b7f95',font:{size:11}},ticks:{color:'#6b7f95',font:{size:11},padding:8,stepSize:step,callback:v=>_mcFmtK(v)}}}}});
   // x เป็นแกนตัวเลข (เดือน) → data ต้องเป็นจุด {x,y}
   for(const d of mcChart.data.datasets)d.data=d.data.map((y,j)=>({x:tm[j],y}));
   mcChart.update('none');
+}
+
+// ================================================================
+//  พอร์ตจริงอยู่ตรงไหนของกรวย — กรวยเริ่มจากอดีต (สิ้นเดือนแรกที่มีเงินนำส่ง) ไม่ใช่จากวันนี้
+//  • กรวย = "ถ้าถือแผนอ้างอิงเฉยๆ" สุ่มจากเดือนก่อนวันเริ่มเท่านั้น (ไม่รู้อนาคต) · เงินตั้งต้นและเงินนำส่ง = ของจริงทุกงวด
+//  • เส้นจริง = calcPort · เส้น "ถ้าถือ … จริง" = calcBHSeries (สูตรเดียวกับ Portfolio Sim) เลือกแผนได้ ไม่กระทบกรวย
+//  • ทุกเส้นใส่เงินเท่ากัน → อันดับของมูลค่า = อันดับของกำไร
+// ================================================================
+const MCPOS_PLAN='A65', MCPOS_MIN_HIST=24, MCPOS_MIN_MONTHS=3;   // MCPOS_PLAN = แผนของกรวย (ต้องมีประวัติก่อนวันเริ่มยาว)
+let MCPOS_HOLD='A65';                                            // แผนที่ผู้ใช้เลือกมาเทียบ
+function mcPosition(plan,opt){
+  const o=Object.assign({paths:MC_PATHS,seed:MC_SEED,block:MC_BLOCK},opt||{});
+  const alloc=MC_PLAN_DEFS[plan];
+  const dep=calcDeposits(TX_PORT);
+  if(!dep.rows.length)return{err:'โหลดชีต Transaction เพื่อดูตำแหน่งของพอร์ตจริง'};
+  const all=_monthEnds(NAV_PORT),i0=all.findIndex(e=>e.row.date>=dep.rows[0].date);
+  const ends=i0<0?[]:all.slice(i0),T=ends.length-1;
+  if(T<MCPOS_MIN_MONTHS)return{err:'พอร์ตยังสั้นเกินไป (ต้องมีอย่างน้อย '+MCPOS_MIN_MONTHS+' เดือน)'};
+  const mr=monthlyReturns(NAV_PORT,Object.keys(alloc)),pm=planMonthly(mr,alloc);
+  const hist=pm.filter((x,i)=>x!=null&&mr.months[i]<=ends[0].ym);
+  if(hist.length<MCPOS_MIN_HIST)return{err:plan+' มีข้อมูลก่อนวันเริ่มแค่ '+hist.length+' เดือน (ต้อง ≥ '+MCPOS_MIN_HIST+')'};
+  const dates=ends.map(e=>e.row.date);
+  const act=calcPort(ends.map(e=>e.row),TX_PORT,0).v;
+  if(act.length!==T+1)return{err:'คำนวณมูลค่าพอร์ตย้อนหลังไม่ครบทุกเดือน'};
+  // เงินที่เข้าในแต่ละเดือน (ยอดยกมาใช้มูลค่าตลาด เหมือน calcBHSeries)
+  const carry=new Map(calcCarryIn(NAV_PORT,TX_PORT).map(c=>[c.tx,c.value])),flow=new Array(T+1).fill(0);
+  for(const t of TX_PORT){if(t.type!=='เงินนำส่ง')continue;const m=dates.findIndex(d=>t.date<=d);if(m>0)flow[m]+=carry.get(t)??_depositOf(t);}
+  const cols=dates.map(()=>new Float64Array(o.paths)),rnd=_rng(o.seed);
+  for(let p=0;p<o.paths;p++){
+    const ix=bootIdx(hist.length,T,rnd,o.block);let v=act[0];cols[0][p]=v;
+    for(let t=1;t<=T;t++){v=v*(1+hist[ix[t-1]])+flow[t];cols[t][p]=v;}
+  }
+  const paid=dates.map(d=>dep.at(d));
+  const rank=(s,v)=>{let lo=0,hi=s.length;while(lo<hi){const m=(lo+hi)>>1;if(s[m]<v)lo=m+1;else hi=m;}return lo/s.length*100;};
+  const band=[],pAct=[];
+  cols.forEach((c,t)=>{c.sort();const q=x=>{const i=(c.length-1)*x,a=Math.floor(i),b=Math.ceil(i);return c[a]+(c[b]-c[a])*(i-a);};
+    band.push([.05,.25,.5,.75,.95].map(q));pAct.push(rank(c,act[t]));});
+  const cal=mcCalibrate(pm);
+  return{plan,dates,T,act,paid,flow,band,pAct,rankAt:(t,v)=>rank(cols[t],v),nHist:hist.length,histFrom:mr.months[pm.findIndex(x=>x!=null)],in90:cal.in90,paths:o.paths};
+}
+// ถ้าถือแผนนี้จริงตั้งแต่วันเริ่มกรวย ด้วยเงินนำส่งเดียวกัน → มูลค่า + อันดับในกรวยของ R
+// กองที่เปิดหลังวันเริ่ม: calcBHSeries เริ่มวันที่กองมี NAV ด้วยมูลค่าพอร์ตจริงวันนั้น (ก่อนหน้านั้น = null) → from บอกเดือนที่เริ่มเทียบ
+function mcPosHold(R,hold){
+  const b=calcBHSeries(MC_PLAN_DEFS[hold],R.dates,R.dates[0]),v=b?b.value:[],from=v.findIndex(x=>x!=null);
+  if(from<0||from>=R.T||v.slice(from).some(x=>x==null))return{hold,err:'ไม่มีข้อมูลพอ'};
+  return{hold,v,from,p:v.map((x,t)=>x==null?null:R.rankAt(t,x))};
+}
+function setMCPosHold(k){MCPOS_HOLD=k;renderMCPos();}
+let MCPOS_UNIT='฿';                                              // หน่วยแกน Y: ฿ หรือ % ของเงินที่ใส่ (อันดับ P ไม่เปลี่ยน)
+function setMCPosUnit(u){MCPOS_UNIT=u;renderMCPos();}
+let MCPOS_MONTHS=0;                                              // ช่วงที่แสดง (เดือนล่าสุด · 0 = All) — ซูมอย่างเดียว กรวย/อันดับ/การ์ดไม่เปลี่ยน
+function setMCPosMonths(m){MCPOS_MONTHS=m;renderMCPos();}
+const _mcPosFrom=T=>MCPOS_MONTHS&&MCPOS_MONTHS<T?T-MCPOS_MONTHS:0;
+const _mcPosBtn=(on,fn,arg,l,t)=>'<button class="navpbtn'+(on?' active':'')+'" onclick="'+fn+'('+arg+')"'+(t?' title="'+t+'"':'')+'>'+l+'</button>';
+const _mcPosPlanBtns=()=>Object.keys(MC_PLAN_DEFS).map(k=>_mcPosBtn(k===MCPOS_HOLD,'setMCPosHold',"'"+k+"'",esc(k))).join('');
+const _mcPosUnitBtns=()=>['฿','%'].map(u=>_mcPosBtn(u===MCPOS_UNIT,'setMCPosUnit',"'"+u+"'",u,u==='%'?'กำไรเป็น % ของเงินที่ใส่':'กำไรเป็นบาท')).join('');
+// แสดงเฉพาะช่วงที่สั้นกว่าอายุพอร์ต (5Y จะโผล่เองเมื่อพอร์ตยาวเกิน 5 ปี)
+const _mcPosMonthBtns=T=>[[6,'6M'],[12,'1Y'],[60,'5Y'],[0,'All']].filter(([m])=>m<T).map(([m,l])=>_mcPosBtn(m===(_mcPosFrom(T)?MCPOS_MONTHS:0),'setMCPosMonths',m,l)).join('');
+const _mcFmtPct=(v,d)=>(v<0?'−':'')+(d==null?+Math.abs(v).toFixed(2):Math.abs(v).toFixed(d))+'%';   // 5% · −2.5% · 3.8%
+const _pTxt=p=>p<1?'ต่ำกว่า P1':p>99?'สูงกว่า P99':'P'+Math.round(p);
+const _pZone=p=>p<5?['ต่ำกว่ากรวย 90%','var(--red)']:p<25?['ค่อนล่าง แต่ยังอยู่ในกรวย','var(--amber)']:p<=75?['ช่วงปกติ','var(--green)']:p<=95?['ค่อนบน ยังอยู่ในกรวย','var(--green)']:['สูงกว่ากรวย 90%','var(--amber)'];
+const _mcPosLegend=hn=>{const sw=st=>'<span style="display:inline-block;width:18px;height:10px;border-radius:2px;vertical-align:middle;margin-right:5px;'+st+'"></span>';return'<span>'+sw('height:3px;background:#ffc120')+'พอร์ตจริง</span><span>'+sw('height:0;border-top:2px dashed #e2e8f0')+'ถือ '+hn+' จริง</span><span>'+sw('height:3px;background:#2dd4bf')+'กลางกรวย (P50)</span><span>'+sw('background:rgba(45,212,191,.38)')+'P25–P75</span><span>'+sw('background:rgba(45,212,191,.14)')+'P5–P95</span>';};
+let _mcPosCache=null, mcPosChart=null;
+function renderMCPos(){
+  const sec=el('sim-mcpos-sec');if(!sec)return;
+  const head='<div class="nav-sec-head">📍 พอร์ตจริงอยู่ตรงไหนของกรวย (มองย้อนหลัง)</div>';
+  if(!NAV_PORT||NAV_PORT.length<300){sec.innerHTML=head+'<div class="ccrd" style="color:var(--t3);font-size:12px">โหลดข้อมูล NAV ก่อน</div>';return;}
+  if(!_mcPosCache||_mcPosCache.nav!==NAV_PORT||_mcPosCache.tx!==TX_PORT)_mcPosCache={nav:NAV_PORT,tx:TX_PORT,r:mcPosition(MCPOS_PLAN)};
+  const R=_mcPosCache.r;
+  if(R.err){sec.innerHTML=head+'<div class="ccrd" style="color:var(--t3);font-size:12px">'+esc(R.err)+'</div>';return;}
+  const T=R.T,my=d=>d.toLocaleDateString('th-TH-u-ca-gregory',{month:'short',year:'numeric'}),sg=v=>(v<0?'−':'+')+'฿'+fmt(Math.abs(v),0);
+  const card=(name,color,v,p)=>{const[z,zc]=_pZone(p),g=v-R.paid[T];return'<div style="flex:1 1 210px;border:1px solid var(--b2);border-left:3px solid '+color+';border-radius:8px;padding:10px 12px"><div style="font-size:11px;color:var(--t2)">'+name+'</div>'
+    +'<div style="font-size:20px;font-weight:700;font-family:var(--mono);color:var(--text)">'+_pTxt(p)+' <span style="font-size:11px;font-weight:400;color:'+zc+'">'+z+'</span></div><div style="font-size:11px;font-family:var(--mono);color:var(--t2)">กำไร '+sg(g)+' ('+(g<0?'':'+')+_mcFmtPct(g/R.paid[T]*100,1)+') · มูลค่า ฿'+fmt(v,0)+'</div></div>';};
+  const H=mcPosHold(R,MCPOS_HOLD),hn=esc(MCPOS_HOLD),gap=H.err?null:R.act[T]-H.v[T];
+  sec.innerHTML=head+'<div class="ccrd">'
+    +'<div style="font-size:11px;color:var(--t2);margin-bottom:10px">กรวย = ถ้าถือ '+esc(R.plan)+' เฉยๆ ตั้งแต่ '+my(R.dates[0])+' ด้วยเงินนำส่งจริงทุกงวด · ข้อมูลถึง '+fmtDateTooltip(R.dates[T])+' ('+T+' เดือน)</div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px"><span style="font-size:11px;color:var(--t2)">เทียบกับการถือ:</span>'+_mcPosPlanBtns()+'</div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:10px">'+card('พอร์ตจริงของคุณ','#ffc120',R.act[T],R.pAct[T])+(H.err?'<div style="flex:1 1 210px;border:1px solid var(--b2);border-radius:8px;padding:10px 12px;font-size:12px;color:var(--t3)">ถ้าถือ '+hn+' จริง: '+esc(H.err)+'</div>':card('ถ้าถือ '+hn+' จริง'+(H.from>0?' (เริ่มเทียบ '+my(R.dates[H.from])+' เพราะกองเปิดหลังพอร์ต)':''),'#e2e8f0',H.v[T],H.p[T])
+    +'<div style="flex:1 1 210px;border:1px solid var(--b2);border-radius:8px;padding:10px 12px"><div style="font-size:11px;color:var(--t2)">ผลจากการเลือกแผนเอง</div><div style="font-size:20px;font-weight:700;font-family:var(--mono);color:'+(gap>=0?'var(--green)':'var(--red)')+'">'+sg(gap)+'</div><div style="font-size:11px;color:var(--t2)">พอร์ตจริง เทียบกับถือ '+hn+'</div></div>')+'</div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-bottom:10px"><span style="display:flex;gap:4px">'+_mcPosUnitBtns()+'</span><span style="display:flex;gap:4px">'+_mcPosMonthBtns(T)+'</span><button class="expand-btn" style="margin-left:auto" onclick="openFullscreen(\'mcpos\',\'พอร์ตจริงในกรวย\')" title="ขยายเต็มจอ">⛶</button></div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:14px;font-size:11px;color:var(--t2)">'+_mcPosLegend(hn)+'</div>'
+    +'<div class="chart-box" style="height:340px;margin-top:10px"><canvas id="mcpos-chart" aria-label="กำไรของพอร์ตจริงเทียบกับกรวย Monte Carlo"></canvas></div>'
+    +'<div style="margin-top:10px;font-size:11px;color:var(--amber)">⚠️ อยู่สูงไม่ได้แปลว่าเลือกแผนเก่ง และไม่บอกว่าเดือนหน้าจะขึ้นหรือลง'+(R.in90!=null&&R.in90<.83?' · หลุดกรวยไม่ใช่เรื่องแปลก: ในอดีตกรวย 90% ของ '+esc(R.plan)+' จับผลจริงได้ '+(R.in90*100).toFixed(0)+'%':'')+' · แผนที่ชนะเมื่อมองย้อนหลังหาได้เสมอ ไม่ได้แปลว่าจะชนะต่อ</div>'
+    +_simHow('P62 = ผลดีกว่า 62% ของเส้นทางที่สุ่มได้ · สุ่ม '+R.paths.toLocaleString()+' เส้นทาง จากผลตอบแทนรายเดือนของ '+esc(R.plan)+' '+R.nHist+' เดือน ('+R.histFrom+' → '+my(R.dates[0])+') ไม่ใช้ข้อมูลหลังวันเริ่ม · เงินตั้งต้น = มูลค่าพอร์ตจริงสิ้นเดือนแรก · ในกรวย เงินนำส่งนับเข้าสิ้นเดือน · กราฟเป็นกำไร/ขาดทุน (มูลค่า − เงินที่ใส่สะสม) เพราะทุกเส้นใส่เงินเท่ากัน · % = กำไร ÷ เงินที่ใส่สะสมถึงเดือนนั้น ไม่ใช่ผลตอบแทนต่อปี · กรวยใช้ '+esc(R.plan)+' เสมอ ไม่ว่าเลือกเทียบกับแผนไหน เพราะ A75 และกองหุ้นมีประวัติก่อนวันเริ่มสั้นเกินไป · แผนผสมที่เลือกเทียบ: ซื้อตามสัดส่วนทุกงวด ไม่ปรับสัดส่วนกลับ')+'</div>';
+  if(mcPosChart){try{mcPosChart.destroy();}catch(_){}mcPosChart=null;}
+  mcPosChart=_mcPosChart(el('mcpos-chart'),R,H);
+  if(fsCurrentKey==='mcpos'&&el('fs-overlay').classList.contains('show'))renderFsChart('mcpos');
+}
+// จอเต็ม: ปุ่มและกราฟชุดเดียวกับในหน้า (ค่าที่เลือกใช้ร่วมกัน)
+function _mcPosFs(){
+  const R=_mcPosCache&&_mcPosCache.r;if(!R||R.err)return;
+  const w=el('fs-period-btns'),g=el('fs-fund-toggles'),grp='<span style="display:flex;flex-wrap:wrap;gap:4px;align-items:center">';
+  w.innerHTML=_mcPosMonthBtns(R.T);w.classList.add('show');
+  g.style.display='flex';g.innerHTML=grp+_mcPosUnitBtns()+'</span>'+grp+'<span style="font-size:11px;color:var(--t2)">เทียบกับการถือ:</span>'+_mcPosPlanBtns()+'</span><span style="display:flex;flex-wrap:wrap;gap:6px 14px;font-size:11px;color:var(--t2)">'+_mcPosLegend(esc(MCPOS_HOLD))+'</span>';
+  fsChart=_mcPosChart(el('fs-canvas'),R,mcPosHold(R,MCPOS_HOLD));
+}
+function _mcPosChart(cv,R,H){
+  if(!cv||typeof Chart==='undefined')return null;
+  const x0=_mcPosFrom(R.T);
+  const pct=MCPOS_UNIT==='%',baht=(v,t)=>Math.round(v-R.paid[t]),gain=(v,t)=>pct?+((v-R.paid[t])/R.paid[t]*100).toFixed(2):baht(v,t),pts=f=>R.dates.map((_,t)=>({x:t,y:f(t)})).slice(x0);
+  const ds=_mcBandDs(i=>pts(t=>gain(R.band[t][i],t))).concat([
+    ...(H.err?[]:[{label:'ถือ '+H.hold+' จริง',data:pts(t=>H.v[t]==null?null:gain(H.v[t],t)),borderColor:'#e2e8f0',borderDash:[5,4],borderWidth:1.6,fill:false,pointRadius:0,tension:0,_p:H.p}]),
+    {label:'พอร์ตจริง',data:pts(t=>gain(R.act[t],t)),borderColor:'#ffc120',borderWidth:2.6,fill:false,pointRadius:0,pointHoverRadius:4,tension:0,_p:R.pAct}]);
+  const vals=ds.flatMap(d=>d.data.map(p=>p.y)).filter(y=>y!=null),lo=Math.min(0,...vals),hi=Math.max(0,...vals),step=_niceStep((hi-lo)/8||1);
+  const T=R.T,narrow=(cv.parentElement&&cv.parentElement.clientWidth||800)<520,b=R.band[T].map(v=>gain(v,T)),sg=v=>pct?_mcFmtPct(v,1):_mcFmtKr(v);
+  const my=t=>R.dates[t].toLocaleDateString('th-TH-u-ca-gregory',{month:'short',year:'2-digit'});
+  return new Chart(cv.getContext('2d'),{type:'line',data:{datasets:ds},plugins:[_mcEndLabels],
+    options:{responsive:true,maintainAspectRatio:false,animation:false,layout:{padding:{right:narrow?72:96,top:6}},interaction:{mode:'index',intersect:false},
+      plugins:{legend:{display:false},
+        mcEndLabels:{items:[{v:b[4],t:'P95 '+sg(b[4]),c:'#9fb3c8'},{v:b[0],t:'P5 '+sg(b[0]),c:'#9fb3c8'},{v:gain(R.act[T],T),t:'พอร์ต '+sg(gain(R.act[T],T)),c:'#ffc120'}].concat(H.err?[]:[{v:gain(H.v[T],T),t:(narrow?H.hold.split(':')[0]:H.hold)+' '+sg(gain(H.v[T],T)),c:'#e2e8f0'}])},
+        tooltip:{backgroundColor:'rgba(10,18,30,.95)',borderColor:'rgba(45,212,191,.35)',borderWidth:1,padding:10,titleColor:'#e8f4ff',bodyColor:'#c8d6e5',displayColors:false,itemSort:(a,b)=>b.parsed.y-a.parsed.y,
+          callbacks:{title:c=>{const t=c[0].parsed.x;return fmtDateTooltip(R.dates[t])+' · ใส่เงินแล้ว ฿'+fmt(R.paid[t],0);},
+            label:c=>' '+c.dataset.label+': '+(c.parsed.y<0?'':'+')+(pct?_mcFmtPct(c.parsed.y,1):(c.parsed.y<0?'−':'')+'฿'+Math.abs(c.parsed.y).toLocaleString())+(c.dataset._p?' ('+_pTxt(c.dataset._p[c.parsed.x])+')':'')}}},
+      scales:{x:{type:'linear',min:x0,max:T,grid:{color:'rgba(255,255,255,.04)',drawTicks:false},border:{display:false},ticks:{color:'#6b7f95',font:{size:11},maxRotation:0,padding:6,includeBounds:false,stepSize:Math.max(1,Math.ceil((T-x0)/(narrow?4:8))),callback:v=>Number.isInteger(v)&&R.dates[v]?my(v):''}},
+        y:{min:Math.floor(lo/step)*step,max:Math.ceil(hi/step)*step,grid:{color:c=>c.tick&&c.tick.value===0?'rgba(255,255,255,.35)':'rgba(255,255,255,.06)',drawTicks:false},border:{display:false},title:{display:!narrow,text:pct?'กำไร/ขาดทุน (% ของเงินที่ใส่)':'กำไร/ขาดทุนเทียบเงินที่ใส่',color:'#6b7f95',font:{size:11}},ticks:{color:'#6b7f95',font:{size:11},padding:8,stepSize:step,callback:v=>pct?_mcFmtPct(v):_mcFmtK(v)}}}}});
 }
 
 
@@ -7817,6 +7991,7 @@ function renderFsChart(chartKey){
   if(fsChart){ try{fsChart.destroy();}catch(e){} fsChart=null; }
   if(fsDDChart){ try{fsDDChart.destroy();}catch(e){} fsDDChart=null; }
   const ddWrapReset=el('fs-dd-wrap');if(ddWrapReset)ddWrapReset.style.display='none';
+  if(chartKey==='mcpos'){_mcPosFs();return;}
   const ctx = el('fs-canvas').getContext('2d');
   
   if(chartKey === 'port'){
@@ -8032,6 +8207,19 @@ function renderFsChart(chartKey){
 // "date" can be YYYY-MM-DD or null (for releases without tracked date)
 const CHANGELOG_DATA = {
   sim: [
+    {date:'2026-12-30 · v31', groups:[
+      {title:'🐞 เลือกไฟล์ CSV ขณะเปิดแท็บนี้ กราฟอัปเดตทันที', items:[
+        'เดิมกราฟยังเป็นข้อมูลชุดเก่าจนกว่าจะสลับแท็บ'
+      ]}
+    ]},
+    {date:'2026-12-29 · v31', groups:[
+      {title:'📍 ใหม่: พอร์ตจริงอยู่ตรงไหนของกรวย', items:[
+        'กราฟ Monte Carlo เดิมเริ่มจากวันนี้ จึงบอกไม่ได้ว่าที่ผ่านมาพอร์ตอยู่ตรงไหน → เพิ่มกรวยที่เริ่มจากเดือนแรกของพอร์ต แล้ววางเส้นพอร์ตจริงทับ',
+        '<b>กรวย</b> = ถ้าถือ A65 เฉยๆ ด้วยเงินนำส่งจริงทุกงวด · สุ่มจากข้อมูลก่อนวันเริ่มเท่านั้น · กราฟเป็นกำไร/ขาดทุน สลับ ฿ / % ของเงินที่ใส่ได้ (อันดับไม่เปลี่ยน) · ปุ่ม 6M/1Y/All เป็นการซูมอย่างเดียว · ขยายเต็มจอได้ (⛶)',
+        'การ์ดบอกอันดับ (เช่น P50) ของพอร์ตจริง และของการถือแผนอื่นจริง · <b>เลือกแผนที่จะเทียบได้</b> (ค่าเริ่มต้น A65) โดยกรวยไม่เปลี่ยน · ส่วนต่าง = ผลจากการเลือกแผนเอง',
+        'คำเตือนบนจอ: อยู่สูงไม่ได้แปลว่าเลือกแผนเก่ง ไม่บอกอนาคต และในอดีตกรวยพลาดบ่อยกว่าที่ควร · กราฟ Monte Carlo เดิม: แกน Y เป็นแบบ 200k ฿ และมีชื่อแกน (ตัวเลขไม่เปลี่ยน)'
+      ]}
+    ]},
     {date:'2026-12-29 · v31', groups:[
       {title:'🧹 ลดข้อความรก', items:[
         'คำอธิบายวิธีคำนวณของทั้ง 3 ส่วนพับไว้หลังปุ่ม <b>วิธีคิด</b> · ผลตรวจกรวยย้อนหลังเหลือคำเตือนบรรทัดเดียว · รายการสลับแสดง 3 ครั้งล่าสุด',
@@ -8094,6 +8282,13 @@ const CHANGELOG_DATA = {
     ]}
   ],
   port: [
+    {date:'2026-12-30 · v31', groups:[
+      {title:'🐞 NAV ขาดหรือโหลดไม่ได้ ตัวเลขไม่เพี้ยนเงียบๆ อีก', items:[
+        '<b>★ NAV ขาดวันเดียวทำ MaxDD เพี้ยน:</b> เดิมกองที่ NAV ว่างหรือเป็น 0 ถูกนับเป็น 0 บาท (ทดสอบ: −9.07% กลายเป็น −30.81%) → ใช้ค่าวันก่อนหน้าแทนทุกแท็บ และขึ้นแถบเตือนบอกกองกับวันที่',
+        'โหลด Transaction ไม่ได้ เดิมรายการถูกล้างและขึ้น NaN% → แสดงรายการเดิมของชีตเดียวกัน พร้อมแถบเตือน',
+        'โหลดใหม่ตอนเน็ตหลุด เดิมหน้าพอร์ตหาย → แสดงข้อมูลเดิมต่อ พร้อมแถบเตือน'
+      ]}
+    ]},
     {date:'2026-12-29 · v31', groups:[
       {title:'ชื่อแอปแสดงเลขรุ่นเต็ม', items:[
         'หัวแอปและชื่อแท็บเบราว์เซอร์แสดงเลขเดียวกับรุ่นที่ deploy (เดิมเขียนแค่ v31) · สคริปต์ deploy ใส่เลขให้เอง ไม่ต้องแก้มือ'
@@ -8518,6 +8713,11 @@ const CHANGELOG_DATA = {
     ]}
   ],
   signal: [
+    {date:'2026-12-30 · v31', groups:[
+      {title:'🐞 วันที่ตามเวลาไทย', items:[
+        'ข้อความเตือนวันที่ Transaction แรกเคยเร็วไป 1 วัน และก่อน 7 โมงเช้าเลือกวันนี้ไม่ได้ → ใช้เวลาเครื่องแทนเวลาสากล'
+      ]}
+    ]},
     {date:'2026-12-29 · v31', groups:[
       {title:'กล่องคำแนะนำบอกแผนที่ถือจริง + รองรับสัญญาณวิกฤต', items:[
         '<b>ปัญหา:</b> ตอน HOLD คำว่า &quot;ปัจจุบัน&quot; แสดงแผนเป้าหมายของสัญญาณ ไม่ใช่แผนที่ถืออยู่ · สัญญาณ <code>EXIT_CRISIS</code> ก็ขึ้น &quot;ปัจจุบัน&quot; และไม่แสดงขั้นตอนที่ต้องกดในแอป กบข',
