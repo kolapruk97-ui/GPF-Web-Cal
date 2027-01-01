@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.gstatic.com https://cdnjs.cloudflare.com https://docs.google.com https://*.googleusercontent.com; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com;">
-<title>GPF Live Trade v31.18</title>
+<title>GPF Live Trade v31.19</title>
 <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
@@ -976,7 +976,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
     <div class="logo-box">
       <div class="logo-icon">กบข</div>
       <div>
-        <div class="logo-text">GPF Live Trade <span style="color:var(--gold);font-family:var(--mono);font-size:13px" id="app-ver">v31.18</span></div>
+        <div class="logo-text">GPF Live Trade <span style="color:var(--gold);font-family:var(--mono);font-size:13px" id="app-ver">v31.19</span></div>
         <div class="logo-sub">Hierarchical Regime · FRED via Google Sheet · v7.31</div>
       </div>
     </div>
@@ -1534,7 +1534,7 @@ tbody td:not(:first-child) { text-align: right; font-family: var(--mono); }
 <div class="cl-overlay" id="cl-overlay" onclick="if(event.target===this)closeChangelog()">
   <div class="cl-modal">
     <div class="cl-head">
-      <h2>📋 Changelog — v29</h2>
+      <h2>📋 Changelog</h2>
       <button class="cl-close" onclick="closeChangelog()">✕ ปิด (Esc)</button>
     </div>
     <div class="cl-tabs">
@@ -4998,6 +4998,13 @@ function portTwrIndex(nav,tx){
   const ret=(d0,d1)=>{const a=at(d0)??1,b=at(d1);return b==null?null:(b/a-1)*100;};
   return {ps,ix,pos,at,ret};
 }
+// TWR รวมทั้งช่วง + ต่อปี (ใช้ร่วม: การ์ด TWR/Calmar และแถวรวม P&L Annual) · ไม่ถึง 1 ปี → ann=null ไม่แปลงเป็นต่อปี
+function twrSummary(nav,tx){
+  const t=portTwrIndex(nav,tx),i0=t.ix.findIndex(x=>x!=null);if(i0<0)return null;
+  const end=nav[nav.length-1].date,days=(end-t.ps.l[i0])/864e5;if(days<1)return null;
+  const cum=(t.at(end)-1)*100;
+  return{cum,days,ann:days>=365?(Math.pow(1+cum/100,365/days)-1)*100:null};
+}
 // V29: Buy & Hold benchmark — simulate every monthly contribution (เงินนำส่ง)
 //      buying a fixed allocation (กองเดียว หรือ แผนผสม) and holding.
 //      Sim ALWAYS runs from first investment day (เงินนำส่งทุกครั้งเข้าแผน).
@@ -5275,9 +5282,8 @@ function calcAnalytics(hold,nav,tx){
   const daysHeld=startDate?Math.round((ln.date-startDate)/864e5):0;
   const yearsHeld=daysHeld/365;
   const carryIn=calcCarryIn(nav,tx);
-  const carryGain=carryIn.reduce((s,c)=>s+c.gain,0),carryValue=carryIn.reduce((s,c)=>s+c.value,0);
-  const retBase=cost+carryGain;   // ฐานคิดผลตอบแทนต่อปี: ยอดยกมานับตามมูลค่าตลาด
-  const cagr=(yearsHeld>0&&retBase>0&&tot>0)?(Math.pow(tot/retBase,1/yearsHeld)-1)*100:null;
+  const carryValue=carryIn.reduce((s,c)=>s+c.value,0);
+  const twrS=twrSummary(nav,tx);   // แทน CAGR แบบ lump sum (สมมติใส่เงินทั้งหมดวันแรก → ต่ำเกินจริงสำหรับพอร์ตทยอยใส่เงิน)
   const dailyRet=[];
   // ผลตอบแทนรายวันแบบ TWR (หักเงินนำส่งของวันนั้น) ครบทุกวัน — เดิมข้ามวันที่มีเงินเข้า/เปลี่ยนแผน ทำให้ Sharpe/Sortino/Vol/Win Rate คลาด
   for(let i=1;i<portSeries.length;i++){
@@ -5293,11 +5299,11 @@ function calcAnalytics(hold,nav,tx){
   const sharpe=annVol>0?(avgRet*252-1.5)/annVol:null;
   // Sortino: like Sharpe but only downside deviation (negative returns)
   const negRets=rets.filter(r=>r<0);
-  const downsideVar=negRets.length>1?negRets.reduce((a,b)=>a+b*b,0)/(negRets.length-1):0;
+  const downsideVar=negRets.length>1?negRets.reduce((a,b)=>a+b*b,0)/rets.length:0;   // หารด้วยทุกวัน (สูตรมาตรฐาน) — เดิมหารเฉพาะวันติดลบ
   const downsideAnnVol=Math.sqrt(downsideVar)*Math.sqrt(252);
   const sortino=downsideAnnVol>0?(avgRet*252-1.5)/downsideAnnVol:null;
   // Calmar: annualized return / |max DD|. For momentum strategies.
-  const calmar=(maxDD<0&&cagr!=null)?(cagr/Math.abs(maxDD)):null;
+  const calmar=(maxDD<0&&twrS&&twrS.ann!=null)?(twrS.ann/Math.abs(maxDD)):null;
   let bestDay={ret:-Infinity,date:null,val:0},worstDay={ret:Infinity,date:null,val:0};
   for(const d of dailyRet){if(d.r>bestDay.ret)bestDay={ret:d.r,date:d.date,val:d.chg};if(d.r<worstDay.ret)worstDay={ret:d.r,date:d.date,val:d.chg};}
   const winDays=rets.filter(r=>r>0).length;
@@ -5319,7 +5325,7 @@ function calcAnalytics(hold,nav,tx){
   const gpfIrr=carryIn.length?null:calcGpfIrr(portSeries,dep.rows,new Date());
   // ภาษีประหยัด: เงินสะสม + สะสมส่วนเพิ่ม แยกตามปีภาษี (ฐานภาษีเลือกที่การ์ด — ดู calcTaxSaved)
   const taxYears=calcTaxYears(tx);
-  return{tot,prev,cost,pnl,pp,dc,dp,navDt:ln?.date?fDt(ln.date):'-',maxDD,ddEnd,peakValue,peakDate,peakProfit,peakProfitDate,peakProfitValue,peakProfitCost,cagr,carryValue,yearsHeld,daysHeld,annVol,sharpe,sortino,calmar,irr,gpfIrr,taxYears,winRate,winDays,totalDays:rets.length,bestDay,worstDay,avgMonthly,txCount:cashDeposits.length,currentPlan:_currentPlanFromHold(hold,ln)||lastTx?.plan||'-',startDate,portSeries};
+  return{tot,prev,cost,pnl,pp,dc,dp,navDt:ln?.date?fDt(ln.date):'-',maxDD,ddEnd,peakValue,peakDate,peakProfit,peakProfitDate,peakProfitValue,peakProfitCost,carryValue,yearsHeld,daysHeld,twrAnn:twrS?twrS.ann:null,twrCum:twrS?twrS.cum:null,annVol,sharpe,sortino,calmar,irr,gpfIrr,taxYears,winRate,winDays,totalDays:rets.length,bestDay,worstDay,avgMonthly,txCount:cashDeposits.length,currentPlan:_currentPlanFromHold(hold,ln)||lastTx?.plan||'-',startDate,portSeries};
 }
 // IRR via Newton-Raphson with bisection fallback. cashFlows: [{date, amount}] (deposits negative).
 // Returns annualized %, or null if no convergence.
@@ -5375,6 +5381,12 @@ function validateTxData(txList){
       if(Math.abs(got-exp)>TX_DATA_TOL)issues.push({date:t.date,fund:f,kind:'bath',got,exp});
     }
     const tot=t.total!=null?Math.abs(t.total):null;
+    // เครื่องหมาย +/−: Bath ต้องไปทางเดียวกับ Unit · ขายออกต้องติดลบ ซื้อเข้า/นำส่งต้องเป็นบวก
+    const dir=/ออก/.test(t.type||'')?-1:/เข้า|นำส่ง/.test(t.type||'')?1:0;
+    for(const[f,a]of ents){
+      if(dir&&a.u*dir<0)issues.push({date:t.date,fund:f,kind:'usign',got:a.u,exp:-a.u});
+      else if(a.b&&a.b*a.u<0)issues.push({date:t.date,fund:f,kind:'bsign',got:a.b,exp:-a.b});
+    }
     if(tot==null)continue;
     if(allB&&Math.abs(sumB-tot)>TX_DATA_TOL)issues.push({date:t.date,kind:'total',got:tot,exp:sumB});
     const contrib=Math.abs((t.comp||0)+(t.accum||0)+(t.match||0)+(t.extra||0));
@@ -5388,6 +5400,8 @@ function renderTxDataWarn(txList){
   if(!iss.length){box.style.display='none';box.innerHTML='';return;}
   const KIND={
     bath:{c:'Bath ≠ NAV × Unit',w:'ช่อง Bath',r:'ต้นทุน (cost basis) เพี้ยน → การ์ด "กำไร/ขาดทุน" ไม่ตรงกับ "ผลประโยชน์" ในกราฟ'},
+    usign:{c:'เครื่องหมาย +/− ของ Unit กลับด้าน',w:'ช่อง Unit',r:'จำนวนหน่วยที่ถือเพี้ยน'},
+    bsign:{c:'เครื่องหมาย +/− ของ Bath ไม่ตรงกับ Unit (ยอดในแอปไม่เพี้ยน)',w:'ช่อง Bath',r:'ไม่กระทบยอด'},
     total:{c:'ผลรวม Bath ≠ Total',w:'ช่อง Total',r:'ผลรวมรายกองไม่เท่ายอดรวมของแถว'},
     contrib:{c:'เงินสะสม+ส่วนเพิ่ม+ชดเชย+สมทบ ≠ Total',w:'ช่อง Total',r:'ยอดเงินนำส่งไม่เท่ายอดรวมของแถว'}
   };
@@ -5418,13 +5432,29 @@ function renderTxDataWarn(txList){
 //  NAV STALE GUARD (V31) — เตือนเมื่อ NAV ล่าสุดเก่ากว่า 3 วันทำการ
 //  กบข ประกาศ NAV ช้า T-2 อยู่แล้ว → เกิน 3 วันทำการ (นับจากวันนี้ ข้ามเสาร์-อาทิตย์)
 //  แปลว่าชีต ALLDatabase / ตัวดึง NAV อัตโนมัติน่าจะหยุดอัปเดต → ตัวเลขทั้งแอปค้างเงียบๆ
-//  ไม่นับวันหยุดนักขัตฤกษ์ (อาจเตือนเกินจริงช่วงหยุดยาว — ยอมรับได้)
+//  ตัดวันหยุดราชการที่วันที่คงที่ + วันชดเชย (ตรวจกับวันที่ NAV ไม่ออกปี 2020–2026)
+//  วันพระใหญ่/วันหยุดพิเศษเปลี่ยนทุกปี ไม่อยู่ในรายการ → ช่วงนั้นอาจเตือนเร็วไป 1 วัน
 // ================================================================
 const NAV_STALE_BDAYS=3;
+const TH_FIXED_HOLIDAYS=['1-1','4-6','4-13','4-14','4-15','5-1','5-4','6-3','7-28','8-12','10-13','10-23','12-5','12-10','12-31'];
+function _thHolidays(y){
+  const wk=d=>d.getDay()===0||d.getDay()===6,set=new Set(),subs=[];
+  for(const k of TH_FIXED_HOLIDAYS){const[m,d]=k.split('-').map(Number),x=new Date(y,m-1,d);if(wk(x))subs.push(x);else set.add(+x);}
+  for(const x of subs){const z=new Date(x);do z.setDate(z.getDate()+1);while(wk(z)||set.has(+z));set.add(+z);}
+  return set;
+}
+// วันทำการระหว่าง 2 วันแบบตัดวันหยุด — ใช้กับการเตือนข้อมูลเก่าเท่านั้น (bdays ของสัญญาณไม่เปลี่ยน)
+function navAgeDays(d1,d2){
+  let n=bdays(d1,d2);
+  const a=new Date(d1),b=new Date(d2);a.setHours(0,0,0,0);b.setHours(0,0,0,0);
+  const hol=new Set();for(let y=a.getFullYear()-1;y<=b.getFullYear();y++)for(const h of _thHolidays(y))hol.add(h);
+  for(const h of hol)if(h>+a&&h<=+b)n--;
+  return n;
+}
 function renderNavStaleWarn(nav){
   const box=el('nav-stale-warn');if(!box)return;
   const ln=nav&&nav.length?nav[nav.length-1]:null;
-  const age=ln?bdays(ln.date,new Date()):0;
+  const age=ln?navAgeDays(ln.date,new Date()):0;
   if(!ln||age<=NAV_STALE_BDAYS){box.style.display='none';box.innerHTML='';return;}
   box.innerHTML='<div style="padding:12px 14px;border-radius:8px;background:rgba(255,171,0,.08);border:1px solid rgba(255,171,0,.35);margin-bottom:12px;font-size:12px;line-height:1.6">'
     +'<div style="font-weight:700;color:var(--amber);margin-bottom:4px">⚠️ NAV ล่าสุดเก่า '+age+' วันทำการ (ณ '+fDt(ln.date)+')</div>'
@@ -5574,12 +5604,12 @@ function renderPortCards(hold,a){
     {l:'Peak Value',v:'฿'+fmt(a.peakValue,2),s:'ณ '+fDt(a.peakDate),c:'ca',clr:'var(--amber)'},
     {l:'Peak Profit',v:a.peakProfit!=null?fmtS(a.peakProfit)+' ฿':'-',s:(a.peakProfitCost>0?fmtS((a.peakProfit/a.peakProfitCost)*100)+'% จากต้นทุน · ':'')+fDt(a.peakProfitDate),c:a.peakProfit>=0?'cG':'cr',clr:a.peakProfit>=0?'var(--green)':'var(--red)'},
     {l:'Max Drawdown',v:fmt(a.maxDD,2)+'%',s:'ต่ำสุด ณ '+fDt(a.ddEnd),c:'cr',clr:a.maxDD<0?'var(--red)':'var(--t2)'},
-    {l:'CAGR (Simple)',v:a.cagr!=null?fmtS(a.cagr)+'%':'-',s:a.carryValue>0?'lump sum · ยอดยกมา ฿'+fmt(a.carryValue,0):'(สมมติ lump sum)',c:a.cagr>=0?'cG':'cr',clr:a.cagr!=null?co(a.cagr):'var(--t2)'},
+    {l:a.twrAnn!=null?'TWR (ต่อปี)':'TWR (สะสม)',v:a.twrCum!=null?fmtS(a.twrAnn??a.twrCum)+'%':'-',s:'ผลงานของแผน'+(a.twrAnn!=null?' · สะสม '+fmtS(a.twrCum)+'%':' · ยังไม่ครบ 1 ปี'),c:a.twrCum>=0?'cG':'cr',clr:a.twrCum!=null?co(a.twrCum):'var(--t2)'},
     {l:'IRR (Money-weighted)',v:a.irr!=null?fmtS(a.irr)+'%':'-',s:a.carryValue>0?'DCA · ตั้งแต่ '+fDt(a.startDate):'ผลตอบแทนจริง DCA'+(a.gpfIrr?'<br>แบบ กบข (ณ '+fDt(a.gpfIrr.date)+'): <b>'+fmtS(a.gpfIrr.irr)+'%</b>':''),c:a.irr>=0?'cG':'cr',clr:a.irr!=null?co(a.irr):'var(--t2)'},
     {l:'Volatility (ปี)',v:a.annVol>0?fmt(a.annVol,2)+'%':'-',s:'ความผันผวน Annualized',c:'cp',clr:'var(--purple)'},
     {l:'Sharpe Ratio',v:a.sharpe!=null?fmt(a.sharpe,2):'-',s:a.sharpe>=1?'ดีมาก':a.sharpe>=0.5?'ดี':'พอใช้',c:'cp',clr:'var(--purple)'},
     {l:'Sortino Ratio',v:a.sortino!=null?fmt(a.sortino,2):'-',s:'ปรับเฉพาะ downside',c:'cp',clr:'var(--purple)'},
-    {l:'Calmar Ratio',v:a.calmar!=null?fmt(a.calmar,2):'-',s:'CAGR ÷ |Max DD|',c:'cp',clr:'var(--purple)'},
+    {l:'Calmar Ratio',v:a.calmar!=null?fmt(a.calmar,2):'-',s:'TWR ต่อปี ÷ |Max DD|',c:'cp',clr:'var(--purple)'},
     {l:'Win Rate',v:fmt(a.winRate,1)+'%',s:a.winDays+'/'+a.totalDays+' วัน',c:'ct',clr:a.winRate>=50?'var(--teal)':'var(--t2)'},
   ];
   const durStr=a.daysHeld>0?(a.daysHeld>=365?fmt(a.yearsHeld,1)+' ปี':a.daysHeld+' วัน'):'-';
@@ -5708,10 +5738,26 @@ function renderPerfAttrib(hold,nav,tx){
   sec.style.display='block';
 }
 // Monthly P&L per asset: for each year-month, compute startVal/endVal/cashFlow/PnL per fund
+// % รายกองในเดือน = ทบผลตอบแทน NAV เฉพาะวันที่ถือกองนั้นอยู่จริง (เดิมสมมติเงินเข้ากลางเดือน → เดือนที่ย้ายแผนเพี้ยน)
+function _monthFundRet(nav,txSorted,from,to){
+  const out={},u={};let ti=0,prev=null;
+  const upTo=d=>{while(ti<txSorted.length&&txSorted[ti].date<=d){for(const[f,a]of Object.entries(txSorted[ti].amounts))u[f]=(u[f]||0)+a.u;ti++;}};
+  for(const n of nav){
+    if(n.date>to)break;
+    if(n.date>=from&&prev){
+      upTo(prev.date);   // หน่วยที่ถือข้ามคืนมา
+      for(const f in u){const a=prev.funds[f],b=n.funds[f];if(u[f]>0.0001&&a&&b)out[f]=(out[f]??1)*b/a;}
+    }
+    prev=n;
+  }
+  for(const f in out)out[f]=(out[f]-1)*100;
+  return out;
+}
 function renderPerfAttribMonth(tx,nav){
   const body=el('perf-attrib-month-body');if(!body)return;
   if(!nav||nav.length<2||!tx||tx.length<1){body.innerHTML='<div style="color:var(--t3);padding:16px">ข้อมูลไม่พอ</div>';return;}
   const txSorted=[...tx].sort((a,b)=>a.date-b.date);
+  const twr=portTwrIndex(nav,tx);
   // Collect year-months that have NAV data
   const monthSet=new Set();
   for(const n of nav)monthSet.add(n.date.getFullYear()+'-'+String(n.date.getMonth()+1).padStart(2,'0'));
@@ -5746,6 +5792,7 @@ function renderPerfAttribMonth(tx,nav){
     // Compute per-asset PnL
     const allFunds=new Set([...Object.keys(holdStart),...Object.keys(holdEnd),...Object.keys(cashFlow)]);
     const rows=[];let totStart=0,totEnd=0,totFlow=0,totPnl=0;
+    const fundRet=_monthFundRet(nav,txSorted,monthStart,monthEnd);
     for(const f of allFunds){
       const uS=holdStart[f]||0,uE=holdEnd[f]||0;
       const navS=navStart?.funds?.[f],navE=navEnd?.funds?.[f];
@@ -5754,8 +5801,7 @@ function renderPerfAttribMonth(tx,nav){
       const fl=cashFlow[f]||0;
       const pnl=eV-sV-fl;
       if(Math.abs(sV)<0.01&&Math.abs(eV)<0.01&&Math.abs(fl)<0.01)continue;
-      const base=Math.abs(sV)+Math.abs(fl)*0.5;
-      const pct=base>0?(pnl/base)*100:0;
+      const pct=fundRet[f]??null;
       rows.push({f,sV,eV,fl,pnl,pct});
       totStart+=sV;totEnd+=eV;totFlow+=fl;totPnl+=pnl;
     }
@@ -5763,13 +5809,14 @@ function renderPerfAttribMonth(tx,nav){
     rows.sort((a,b)=>b.pnl-a.pnl);
     // Render section per month
     const ymLbl=monthStart.toLocaleDateString('th-TH-u-ca-gregory',{year:'numeric',month:'long'});
-    const totBase=Math.abs(totStart)+Math.abs(totFlow)*0.5;
-    const totPct=totBase>0?(totPnl/totBase)*100:0;
+    // % ทั้งพอร์ต = TWR เดียวกับ Monthly Heatmap · เดือนที่มีข้อมูลวันเดียว (ยอดยกมา) = ไม่มี %
+    const _k1=twr.pos(navEnd.date),_k0=navStart?twr.pos(navStart.date):-1;
+    const totPct=(_k1>_k0&&_k1>0&&twr.ix[_k1-1]!=null)?twr.ret(navStart?navStart.date:monthStart,navEnd.date):null;
     const totClr=totPnl>=0?'var(--green)':'var(--red)';
     html+='<div style="margin-bottom:14px;border:1px solid var(--b1);border-radius:8px;padding:10px;background:var(--bg-1)">'
       +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-family:var(--mono)">'
       +'<div style="font-weight:700;color:var(--gold);font-size:13px">'+ymLbl+'</div>'
-      +'<div style="font-weight:700;color:'+totClr+';font-size:13px">'+fmtS(totPnl)+' ฿ ('+fmtS(totPct)+'%)</div>'
+      +'<div style="font-weight:700;color:'+totClr+';font-size:13px">'+fmtS(totPnl)+' ฿'+(totPct==null?'':' ('+fmtS(totPct)+'%)')+'</div>'
       +'</div>'
       +'<table style="width:100%;font-size:11px;font-family:var(--mono)">'
       +'<thead><tr style="border-bottom:1px solid var(--b2);color:var(--t2)">'
@@ -5783,18 +5830,20 @@ function renderPerfAttribMonth(tx,nav){
     for(const r of rows){
       const m=FM[r.f]||{l:r.f,c:'#888'};
       const cc=r.pnl>=0?'var(--green)':'var(--red)';
+      const pc=r.pct==null?'var(--t3)':r.pct>=0?'var(--green)':'var(--red)';
       html+='<tr style="border-bottom:1px solid var(--b1)">'
         +'<td style="padding:4px 6px"><span style="background:'+m.c+';display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle"></span>'+m.l+'</td>'
         +'<td style="text-align:right;padding:4px 6px">'+fmt(r.sV,2)+'</td>'
         +'<td style="text-align:right;padding:4px 6px">'+fmt(r.eV,2)+'</td>'
         +'<td style="text-align:right;padding:4px 6px;color:var(--acc)">'+fmtS(r.fl)+'</td>'
         +'<td style="text-align:right;padding:4px 6px;color:'+cc+';font-weight:600">'+fmtS(r.pnl)+'</td>'
-        +'<td style="text-align:right;padding:4px 6px;color:'+cc+'">'+fmtS(r.pct)+'%</td>'
+        +'<td style="text-align:right;padding:4px 6px;color:'+pc+'">'+(r.pct==null?'-':fmtS(r.pct)+'%')+'</td>'
         +'</tr>';
     }
     html+='</tbody></table></div>';
   }
-  body.innerHTML=html||'<div style="color:var(--t3);padding:16px">ไม่มีข้อมูล</div>';
+  const note='<div style="font-size:10px;color:var(--t3);margin-bottom:8px">* % รายกอง = ผลตอบแทนเฉพาะวันที่ถือกองนั้น · % ของเดือน = TWR เดียวกับ Monthly Heatmap · % กับเงินบาทสวนทางกันได้ ถ้าซื้อเพิ่มหรือขายระหว่างเดือน</div>';
+  body.innerHTML=html?note+html:'<div style="color:var(--t3);padding:16px">ไม่มีข้อมูล</div>';
 }
 // Monthly Returns Heatmap: matrix of year × month with portfolio returns
 function renderPortHeatmap(tx,nav){
@@ -5917,6 +5966,14 @@ function renderRebalROI(tx,nav){
     if(target>lnDate)return null;
     return twr.ret(new Date(d0.getTime()+half),new Date(target.getTime()+half));
   };
+  // ถ้าไม่ย้าย: หน่วยที่ถือก่อนวันสลับ × NAV ตอนจบช่วง (ไม่รวมเงินนำส่งใหม่)
+  const navAt=d=>{const c=d.getTime()+half;let r=null;for(const n of nav){if(n.date<=c)r=n;else break;}return r;};
+  const stayRet=(d0,d1)=>{
+    const u={};for(const t of txSorted){if(t.date>=d0)break;for(const[f,a]of Object.entries(t.amounts))u[f]=(u[f]||0)+a.u;}
+    const n0=navAt(d0),n1=navAt(d1);if(!n0||!n1)return null;
+    let a=0,b=0;for(const f in u){if(!(u[f]>0.0001)||!n0.funds[f]||!n1.funds[f])continue;a+=u[f]*n0.funds[f];b+=u[f]*n1.funds[f];}
+    return a>0?(b/a-1)*100:null;
+  };
   const rows=events.map((ev,idx)=>{
     const start=portValAt(ev.date);
     const next=events[idx+1];
@@ -5930,22 +5987,26 @@ function renderRebalROI(tx,nav){
     const sV=start?.val||0,eV=end?.val||0;
     const pnl=eV-sV-cashFlow;
     const days=Math.round((endDate-ev.date)/864e5);
-    const base=Math.abs(sV)+Math.abs(cashFlow)*0.5;
-    const pct=base>0?(pnl/base)*100:0;
+    const _h=d=>new Date(d.getTime()+half);
+    const pct=twr.ret(_h(ev.date),_h(endDate))??0;   // TWR (เดิม Modified Dietz: แถว 342 วันได้ +14.30% ทั้งที่แผนทำได้ +7.54%)
+    const stay=stayRet(ev.date,endDate),diff=stay==null?null:pct-stay;
+    // ย้ายไปแผนเดียวกับที่ถืออยู่ = ไม่ใช่การตัดสินใจเปลี่ยนแผน → ไม่นับ
+    const same=ev.from===ev.to;
     // ผลตอบแทนพอร์ต 30/90 วันหลังสลับ (TWR — ไม่รวมเงินนำส่ง)
     const ret30=retAfter(ev.date,30);
     const ret90=retAfter(ev.date,90);
-    return{date:ev.date,from:ev.from,to:ev.to,startVal:sV,endVal:eV,cashFlow,days,pnl,pct,ret30,ret90,isCurrent:!next};
+    return{date:ev.date,from:ev.from,to:ev.to,startVal:sV,endVal:eV,cashFlow,days,pnl,pct,stay,diff,same,ret30,ret90,isCurrent:!next};
   });
   // Stats
   const completed=rows.filter(r=>!r.isCurrent);
-  const winCount=completed.filter(r=>r.pnl>0).length;
-  const winRate=completed.length>0?(winCount/completed.length*100):0;
+  const judged=completed.filter(r=>!r.same&&r.diff!=null);
+  const winCount=judged.filter(r=>r.diff>0).length;
+  const winRate=judged.length>0?(winCount/judged.length*100):0;
   const totPnl=completed.reduce((s,r)=>s+r.pnl,0);
   // Render
   let html='<div style="display:flex;gap:14px;margin-bottom:12px;flex-wrap:wrap">'
     +'<div style="font-size:12px;color:var(--t2)">Total rebalances: <b style="color:var(--text)">'+events.length+'</b></div>'
-    +'<div style="font-size:12px;color:var(--t2)">Win rate: <b style="color:'+(winRate>=50?'var(--green)':'var(--red)')+'">'+fmt(winRate,1)+'%</b> ('+winCount+'/'+completed.length+')</div>'
+    +'<div style="font-size:12px;color:var(--t2)">ย้ายแล้วดีกว่าอยู่แผนเดิม: <b style="color:'+(winRate>=50?'var(--green)':'var(--red)')+'">'+fmt(winRate,1)+'%</b> ('+winCount+'/'+judged.length+')</div>'
     +'<div style="font-size:12px;color:var(--t2)">Total Realized PnL: <b style="color:'+(totPnl>=0?'var(--green)':'var(--red)')+'">'+fmtS(totPnl)+' ฿</b></div>'
     +'</div>';
   html+='<table style="width:100%;border-collapse:collapse;font-family:var(--mono);font-size:11px">'
@@ -5958,13 +6019,15 @@ function renderRebalROI(tx,nav){
     +'<th style="padding:6px;text-align:right">สิ้นสุด</th>'
     +'<th style="padding:6px;text-align:right">PnL</th>'
     +'<th style="padding:6px;text-align:right">% ระยะ</th>'
+    +'<th style="padding:6px;text-align:right">ถ้าไม่ย้าย</th>'
     +'<th style="padding:6px;text-align:right">+30d</th>'
     +'<th style="padding:6px;text-align:right">+90d</th>'
-    +'<th style="padding:6px;text-align:center">Decision</th>'
+    +'<th style="padding:6px;text-align:center">เทียบแผนเดิม</th>'
     +'</tr></thead><tbody>';
   for(const r of [...rows].reverse()){
     const cc=r.pnl>=0?'var(--green)':'var(--red)';
-    const decision=r.isCurrent?'<span style="color:var(--gold);font-size:10px">ปัจจุบัน</span>':r.pnl>=0?'<span style="color:var(--green)">✓ ดี</span>':'<span style="color:var(--red)">✗ พลาด</span>';
+    const decision=r.same?'<span style="color:var(--t3)">แผนเดิม</span>':r.diff==null?'-'
+      :'<span style="color:'+(r.diff>0?'var(--green)':'var(--red)')+'">'+(r.diff>0?'✓ ดีกว่า ':'✗ แย่กว่า ')+fmtS(r.diff)+'%</span>'+(r.isCurrent?' <span style="color:var(--gold);font-size:10px">ปัจจุบัน</span>':'');
     const r30=r.ret30!=null?'<span style="color:'+(r.ret30>=0?'var(--green)':'var(--red)')+'">'+fmtS(r.ret30)+'%</span>':'-';
     const r90=r.ret90!=null?'<span style="color:'+(r.ret90>=0?'var(--green)':'var(--red)')+'">'+fmtS(r.ret90)+'%</span>':'-';
     html+='<tr style="border-bottom:1px solid var(--b1)">'
@@ -5975,14 +6038,15 @@ function renderRebalROI(tx,nav){
       +'<td style="padding:6px;text-align:right;color:var(--acc)">'+(r.cashFlow>0?'+'+fmt(r.cashFlow,2):'0.00')+'</td>'
       +'<td style="padding:6px;text-align:right">'+fmt(r.endVal,2)+'</td>'
       +'<td style="padding:6px;text-align:right;color:'+cc+';font-weight:600">'+fmtS(r.pnl)+'</td>'
-      +'<td style="padding:6px;text-align:right;color:'+cc+'">'+fmtS(r.pct)+'%</td>'
+      +'<td style="padding:6px;text-align:right;color:'+(r.pct>=0?'var(--green)':'var(--red)')+'">'+fmtS(r.pct)+'%</td>'
+      +'<td style="padding:6px;text-align:right;color:var(--t2)">'+(r.stay==null?'-':fmtS(r.stay)+'%')+'</td>'
       +'<td style="padding:6px;text-align:right">'+r30+'</td>'
       +'<td style="padding:6px;text-align:right">'+r90+'</td>'
       +'<td style="padding:6px;text-align:center">'+decision+'</td>'
       +'</tr>';
   }
   html+='</tbody></table>';
-  html+='<div style="font-size:10px;color:var(--t3);margin-top:8px">* PnL = มูลค่าวันสลับครั้งถัดไป − มูลค่าวันสลับ − เงินนำส่งในช่วง (ช่วงต่อกันพอดี ไม่มีวันตกหล่น) · % ระยะใช้ Modified Dietz · +30d/+90d = ผลตอบแทนพอร์ต (TWR ไม่รวมเงินนำส่ง) นับจากวันสลับ · \"-\" = ยังไม่ครบ · Decision: rebalance ที่จบด้วย PnL บวก</div>';
+  html+='<div style="font-size:10px;color:var(--t3);margin-top:8px">* PnL = มูลค่าวันสลับครั้งถัดไป − มูลค่าวันสลับ − เงินนำส่งในช่วง (ช่วงต่อกันพอดี ไม่มีวันตกหล่น) · % ระยะ = ผลตอบแทนแบบ TWR · ถ้าไม่ย้าย = ผลตอบแทนช่วงเดียวกันถ้าถือกองเดิมต่อ · +30d/+90d = ผลตอบแทนพอร์ต (TWR ไม่รวมเงินนำส่ง) นับจากวันสลับ · \"-\" = ยังไม่ครบ · เทียบแผนเดิม = % ระยะ − ถ้าไม่ย้าย (ไม่นับแถวปัจจุบันและการย้ายไปแผนเดิม)</div>';
   body.innerHTML=html;
 }
 function renderNavTbl(nav,hold){
@@ -6093,7 +6157,7 @@ Chart.Tooltip.positioners.navArea = function(elements, eventPosition) {
 // Sort tooltip items by value descending
 const ttSortDesc = (a,b) => (b.parsed?.y ?? b.parsed ?? 0) - (a.parsed?.y ?? a.parsed ?? 0);
 const fmtDateChart=d=>d.toLocaleDateString('th-TH-u-ca-gregory',{month:'short',day:'numeric'});
-// แกนวันที่ของ Portfolio Value (ปกติ + จอเต็ม): ช่วงยาวกว่า ~1 ปี แสดง "ม.ค. 24" แทน "3 ม.ค." จะได้รู้ว่าปีไหน
+// แกนวันที่ของกราฟ Portfolio Value + แท็บ NAV (ปกติ + จอเต็ม): ช่วงยาวกว่า ~1 ปี แสดง "ม.ค. 24" แทน "3 ม.ค." จะได้รู้ว่าปีไหน
 const portDateLabels=l=>{
   if(!l.length||l[l.length-1]-l[0]<=370*864e5)return l.map(fmtDateChart);
   return l.map(d=>d.toLocaleDateString('th-TH-u-ca-gregory',{month:'short'})+' '+String(d.getFullYear()).slice(2));
@@ -6827,7 +6891,7 @@ function renderRolling(nav){
   destroyChart('rolling');
   const fs=[...(navRollingFunds||[])].filter(f=>FM[f]&&nav.some(n=>n.funds[f]!=null));
   if(fs.length===0)return;
-  const lbls=nav.map(n=>fmtDateChart(n.date));
+  const lbls=portDateLabels(nav.map(n=>n.date));
   const ds=[];
   for(const f of fs){
     const m=FM[f]||{l:f,c:'#888'};
@@ -6839,7 +6903,7 @@ function renderRolling(nav){
     options:{...CD,interaction:{mode:'index',intersect:false},
       plugins:{...CD.plugins,
         legend:{position:'top',labels:{color:'#7888a8',font:{family:'Sarabun',size:10},boxWidth:20,padding:6}},
-        tooltip:{mode:'index',intersect:false,callbacks:{label:c=>{if(c.parsed.y==null)return null;return' '+c.dataset.label+': '+c.parsed.y.toFixed(2)+'%';}},filter:c=>c.parsed.y!=null}},
+        tooltip:{mode:'index',intersect:false,callbacks:{title:items=>{const i=items[0]?.dataIndex;return i!=null&&nav[i]?fmtDateTooltip(nav[i].date):'';},label:c=>{if(c.parsed.y==null)return null;return' '+c.dataset.label+': '+c.parsed.y.toFixed(2)+'%';}},filter:c=>c.parsed.y!=null}},
       scales:{
         x:{...CD.scales.x,ticks:{...CD.scales.x.ticks,maxTicksLimit:10}},
         y:{position:'left',grid:{color:'rgba(26,32,48,.5)'},ticks:{color:'#22c55e',font:{size:10,family:'IBM Plex Mono'},callback:v=>v.toFixed(0)+'%'},title:{display:true,text:'Ret 30d (%)',color:'#22c55e',font:{size:10}}},
@@ -6922,7 +6986,7 @@ function renderNavPerf(nav,days){
   const fs=[...navPerfFunds].filter(f=>FM[f]&&sl.some(n=>n.funds[f]!=null));
   if(fs.length===0){destroyChart('navperf');return;}
   const rc=navPerfRows(nav,days,fs);
-  const lbls=rc.map(n=>fmtDateChart(n.date));
+  const lbls=portDateLabels(rc.map(n=>n.date));
   const ds=fs.map(f=>{
     const fv=rc.find(n=>n.funds[f]!=null)?.funds[f];if(!fv)return null;
     const data=rc.map(n=>n.funds[f]!=null?((n.funds[f]-fv)/fv)*100:null);
@@ -7071,7 +7135,7 @@ function renderNavDrawdown(nav,days){
   const fs=(navPerfFunds?[...navPerfFunds]:ALL_PLANS).filter(f=>FM[f]&&sl.some(n=>n.funds[f]!=null));
   if(fs.length===0){destroyChart('navdd');_navDdDs=null;return;}
   const rc=navPerfRows(nav,days,fs);   // ต้องเป็นชุดเดียวกับ renderNavPerf
-  const lbls=rc.map(n=>fmtDateChart(n.date));
+  const lbls=portDateLabels(rc.map(n=>n.date));
   const ds=fs.map(f=>{
     let peak=0;
     const data=rc.map(n=>{
@@ -7094,12 +7158,24 @@ function renderNavDrawdown(nav,days){
 // ================================================================
 //  YEARLY PERFORMANCE SUMMARY
 // ================================================================
+// IRR ของช่วงหนึ่ง (ถ่วงน้ำหนักตามเงินที่ลงจริง) · annual=false คืน % ทั้งช่วง ไม่แปลงเป็นต่อปี · null = คำนวณไม่ได้
+function _periodIrr(flows,annual){
+  const f=flows.filter(x=>x.amount);if(f.length<2)return null;
+  const days=(Math.max(...f.map(x=>+x.date))-Math.min(...f.map(x=>+x.date)))/864e5;
+  if(days<1)return null;
+  const r=calcIRR(f);if(r==null||!isFinite(r))return null;
+  return annual?r:(Math.pow(1+r/100,days/365)-1)*100;
+}
 function renderYearlySummary(nav,tx){
   const box=el('yearly-summary');if(!box)return;
   if(!nav||nav.length<2||!tx||tx.length<1){box.innerHTML='<div style="color:var(--t3);font-size:12px;padding:10px">ข้อมูลไม่พอ</div>';return;}
   const _depAll=calcDeposits(tx);   // เงินนำส่งสะสม — ใช้หัก CF ตอนคิด DD รายปี
   // มูลค่ารายวัน + TWR index คำนวณครั้งเดียว (เดิมเรียก calcHold ทุกวัน → O(วัน×tx) + console.warn ~2,000 บรรทัด)
   const twr=portTwrIndex(nav,tx);
+  // ยอดยกมานับเป็นเงินเข้าด้วยมูลค่าตลาด เหมือนการ์ด IRR
+  const _carry=new Map(calcCarryIn(nav,tx).map(c=>[c.tx,c.value]));
+  const _flowOf=t=>_carry.get(t)??_depositOf(t);
+  const _pctTd=(v,unit)=>'<td style="padding:8px 6px;text-align:right;white-space:nowrap;font-weight:700;color:'+(v==null?'var(--t3)':v>=0?'var(--green)':'var(--red)')+'">'+(v==null?'-':fmtS(v)+'%'+(unit||''))+'</td>';
   const _valOn=(d)=>{const k=twr.pos(d);return (k>=0&&twr.ps.l[k].getTime()===d.getTime())?twr.ps.v[k]:0;};
   // Group by year
   const years=new Map();
@@ -7144,7 +7220,11 @@ function renderYearlySummary(nav,tx){
     const pct=twr.ret(yrStart.date,yrEnd.date)??0;
     // วันทำการ = เฉพาะวันที่มีเงินลงทุนอยู่ (เดิมนับทั้งปี → 2024 ขึ้น 244 ทั้งที่เริ่ม 28 ต.ค.)
     const days=_yrVals.filter(v=>v>0).length;
-    years.set(yr,{startVal,endVal,deposits,pnl,pct,maxDD,rebalCount,days});
+    // IRR ของปีนั้น: เครื่องหมายไปทางเดียวกับกำไรบาท (TWR ไม่จำเป็น เพราะไม่สนขนาดเงิน)
+    const irr=_periodIrr([{date:yrStart.date,amount:-startVal},
+      ...postStartTx.filter(t=>t.type==='เงินนำส่ง'&&t.date<=yrEnd.date).map(t=>({date:t.date,amount:-_flowOf(t)})),
+      {date:yrEnd.date,amount:endVal}],false);
+    years.set(yr,{startVal,endVal,deposits,pnl,pct:days>1?pct:null,irr,maxDD,rebalCount,days});
     // Track for next iteration's chained startVal
     prevEndVal=endVal;prevEndNav=yrEnd;
   });
@@ -7156,7 +7236,8 @@ function renderYearlySummary(nav,tx){
     +'<th style="padding:8px 6px;text-align:right;color:var(--t2)">สิ้นปี (฿)</th>'
     +'<th style="padding:8px 6px;text-align:right;color:var(--t2)">เงินเข้า (฿)</th>'
     +'<th style="padding:8px 6px;text-align:right;color:var(--t2)">กำไร/ขาดทุน</th>'
-    +'<th style="padding:8px 6px;text-align:right;color:var(--t2)">ผลตอบแทน</th>'
+    +'<th style="padding:8px 6px;text-align:right;color:var(--t2)" title="ผลงานของแผน ไม่สนว่าเงินมากหรือน้อย">TWR</th>'
+    +'<th style="padding:8px 6px;text-align:right;color:var(--t2)" title="ผลตอบแทนของเงินที่ลงจริง">IRR</th>'
     +'<th style="padding:8px 6px;text-align:right;color:var(--t2)">Max DD</th>'
     +'<th style="padding:8px 6px;text-align:center;color:var(--t2)">Rebal</th>'
     +'<th style="padding:8px 6px;text-align:center;color:var(--t2)">วันทำการ</th>'
@@ -7170,7 +7251,7 @@ function renderYearlySummary(nav,tx){
       +'<td style="padding:8px 6px;text-align:right;font-weight:600">'+fmt(d.endVal,2)+'</td>'
       +'<td style="padding:8px 6px;text-align:right;color:var(--acc)">+'+fmt(d.deposits,2)+'</td>'
       +'<td style="padding:8px 6px;text-align:right;color:'+pnlClr+';font-weight:700">'+fmtS(d.pnl)+'</td>'
-      +'<td style="padding:8px 6px;text-align:right;color:'+pnlClr+';font-weight:700">'+fmtS(d.pct)+'%</td>'
+      +_pctTd(d.pct)+_pctTd(d.irr)
       +'<td style="padding:8px 6px;text-align:right;color:'+ddClr+'">'+d.maxDD.toFixed(1)+'%</td>'
       +'<td style="padding:8px 6px;text-align:center">'+d.rebalCount+'</td>'
       +'<td style="padding:8px 6px;text-align:center;color:var(--t3)">'+d.days+'</td>'
@@ -7183,9 +7264,11 @@ function renderYearlySummary(nav,tx){
   const lastYr=[...years.values()].pop();
   // Calculate total PnL from overall start/end to avoid year-boundary gaps
   const totPnl=(lastYr?lastYr.endVal:0)-(firstYr?firstYr.startVal:0)-totDep;
-  // Total return: simple return = PnL / total capital (startVal + all deposits)
-  const totCost=(firstYr?firstYr.startVal:0)+totDep;
-  const totPct=totCost>0?(totPnl/totCost)*100:0;
+  // แถวรวม: TWR/IRR สูตรเดียวกับรายปี · แปลงเป็นต่อปีเมื่อข้อมูลครบ 1 ปี (เดิมใช้ กำไร÷ต้นทุน เทียบกับรายปีไม่ได้)
+  const _dEnd=nav[nav.length-1].date,_sum=twrSummary(nav,tx),_perYr=!!(_sum&&_sum.ann!=null);
+  const totCum=_sum?_sum.cum:null,totTwr=_perYr?_sum.ann:totCum;
+  const totIrr=_periodIrr([...tx.filter(t=>t.type==='เงินนำส่ง'&&t.date<=_dEnd).map(t=>({date:t.date,amount:-_flowOf(t)})),
+    {date:_dEnd,amount:lastYr?lastYr.endVal:0}],_perYr);
   // Overall max DD (แถว "รวม") — TWR ฐานเดียวกับการ์ด/กราฟ/รายปี
   const txSorted=[...tx].sort((a,b)=>a.date-b.date);
   const _allVals=nav.map(n=>{
@@ -7201,12 +7284,13 @@ function renderYearlySummary(nav,tx){
     +'<td style="padding:8px 6px;text-align:right">'+(lastYr?fmt(lastYr.endVal,2):'-')+'</td>'
     +'<td style="padding:8px 6px;text-align:right;color:var(--acc)">+'+fmt(totDep,2)+'</td>'
     +'<td style="padding:8px 6px;text-align:right;color:'+(totPnl>=0?'var(--green)':'var(--red)')+'">'+fmtS(totPnl)+'</td>'
-    +'<td style="padding:8px 6px;text-align:right;color:'+(totPct>=0?'var(--green)':'var(--red)')+'">'+fmtS(totPct)+'%</td>'
+    +_pctTd(totTwr,_perYr?'/ปี':'')+_pctTd(totIrr,_perYr?'/ปี':'')
     +'<td style="padding:8px 6px;text-align:right;color:var(--red)">'+overallMaxDD.toFixed(1)+'%</td>'
     +'<td style="padding:8px 6px;text-align:center">'+totRebal+'</td>'
     +'<td style="padding:8px 6px"></td></tr>';
   html+='</tbody></table>';
-  html+='<div style="font-size:10px;color:var(--t3);margin-top:8px;font-family:var(--mono)">* รายปี: ผลตอบแทนแบบ TWR (ไม่รวมเงินนำส่ง — ฐานเดียวกับ Max DD และ Monthly Heatmap) · รวม: กำไร÷ต้นทุนรวม (เทียบต้นทุนรวม)</div>';
+  html+='<div style="font-size:10px;color:var(--t3);margin-top:8px;font-family:var(--mono)">* <b>TWR</b> = ผลงานของแผน ไม่สนว่าเงินมากหรือน้อย (ฐานเดียวกับ Max DD และ Monthly Heatmap) · <b>IRR</b> = ผลตอบแทนของเงินที่ลงจริง ตรงกับกำไรบาท · สองค่าสวนทางกันได้ เมื่อกำไรตอนเงินน้อยแต่ขาดทุนตอนเงินมาก'
+    +(_perYr?'<br>* แถวรวมเป็นค่าเฉลี่ยต่อปี · TWR สะสมทั้งหมด '+fmtS(totCum)+'% · ปีที่ลงทุนไม่เต็มปีแสดงผลเฉพาะช่วงนั้น':'')+'</div>';
   box.innerHTML=html;
 }
 
@@ -7261,7 +7345,7 @@ function renderForward(){
   const first=ids.length?L.lines[ids[0]].days:[];
   const nDays=first.length;
   const today=new Date();
-  const navAge=L.navLast?bdays(_isoToLocal(L.navLast),today):null;
+  const navAge=L.navLast?navAgeDays(_isoToLocal(L.navLast),today):null;
   let h='<div style="display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--t2);margin-bottom:10px">'
     +'<div>เริ่ม <b style="color:var(--text)">'+fDt(_isoToLocal(L.start))+'</b></div>'
     +'<div>NAV ล่าสุดใน log <b style="color:var(--text)">'+(L.navLast?fDt(_isoToLocal(L.navLast)):'-')+'</b></div>'
@@ -8105,7 +8189,7 @@ function renderFsChart(chartKey){
     let rc;if(days===0){rc=[...NAV_PORT];}else{const cut=new Date(Date.now()-days*864e5);rc=NAV_PORT.filter(n=>n.date>=cut);}
     if(days===0&&av.length>1){let ci=0;av.forEach(f=>{const i=rc.findIndex(n=>n.funds[f]!=null);if(i>ci)ci=i;});if(ci>0)rc=rc.slice(ci);}
     if(rc.length<2)return;
-    const lbls=rc.map(n=>fmtDateChart(n.date));
+    const lbls=portDateLabels(rc.map(n=>n.date));
     const ds=av.map(f=>{const fv=rc.find(n=>n.funds[f]!=null)?.funds[f];if(!fv)return null;const data=rc.map(n=>n.funds[f]!=null?((n.funds[f]-fv)/fv)*100:null);const m=FM[f]||{l:f,c:'#888'};return{label:m.l,data,borderColor:m.c,borderDash:m.dash||[],borderWidth:1.5,pointRadius:0,tension:.3,fill:false,spanGaps:true};}).filter(Boolean);
     fsChart=new Chart(ctx,{type:'line',data:{labels:lbls,datasets:ds},
       options:{...CD,responsive:true,maintainAspectRatio:false,
@@ -8141,7 +8225,7 @@ function renderFsChart(chartKey){
     const av=(navPerfFunds?[...navPerfFunds]:ALL_PLANS).filter(f=>FM[f]&&NAV_PORT.some(n=>n.funds[f]!=null));
     const rc=navPerfRows(NAV_PORT,days,av);
     if(rc.length<2)return;
-    const lbls=rc.map(n=>fmtDateChart(n.date));
+    const lbls=portDateLabels(rc.map(n=>n.date));
     const validFunds=av.filter(f=>{const fv=rc.find(n=>n.funds[f]!=null)?.funds[f];return fv!=null&&fv>0;});
     const ds=validFunds.map(f=>{
       const fv=rc.find(n=>n.funds[f]!=null).funds[f];
@@ -8200,7 +8284,7 @@ function renderFsChart(chartKey){
     const rc=NAV_PORT.slice(-90);const fn={};
     for(const f of active){const v=rc.find(n=>n.funds[f]!=null)?.funds[f];if(v)fn[f]=v;}
     const ds=active.map(f=>{const m=FM[f]||{s:f,c:'#888'};const data=rc.map(n=>n.funds[f]!=null&&fn[f]?((n.funds[f]-fn[f])/fn[f])*100:null);return{label:m.s,data,borderColor:m.c,borderDash:m.dash||[],borderWidth:1.5,pointRadius:0,tension:.3,fill:false,spanGaps:true};});
-    const lbls=rc.map(n=>fmtDateChart(n.date));
+    const lbls=portDateLabels(rc.map(n=>n.date));
     fsChart=new Chart(ctx,{type:'line',data:{labels:lbls,datasets:ds},
       options:{...CD,responsive:true,maintainAspectRatio:false,
         interaction:{mode:'index',intersect:false},
@@ -8299,6 +8383,24 @@ const CHANGELOG_DATA = {
       {title:'🐞 แกนกราฟ Portfolio Value อ่านได้ครบ', items:[
         '<b>แกนซ้าย:</b> พอร์ตเกิน 1 ล้านเคยโดนตัดหลักล้าน (1,300,000 เห็นเป็น ,300,000) → ขยายที่ให้พอ',
         '<b>แกนวันที่:</b> ช่วงยาวกว่า 1 ปี (3Y/5Y/All) แสดงเดือนกับปี เช่น ม.ค. 24 · ช่วงสั้นยังเป็นวันกับเดือนเหมือนเดิม'
+      ]},
+      {title:'★ P&L Annual แยก TWR กับ IRR', items:[
+        '<b>เดิม:</b> ช่อง "ผลตอบแทน" รายปีเป็น TWR แต่แถวรวมเป็นกำไร÷ต้นทุน เทียบกันไม่ได้ · ปี 2026 กำไร −125 บาทแต่ขึ้น +3.56% สีแดง',
+        '<b>ใหม่:</b> มี 2 ช่อง <b>TWR</b> (ผลงานของแผน) และ <b>IRR</b> (เงินที่ลงจริง) ใช้สูตรเดียวกันทุกแถว · แถวรวมเป็นต่อปี และ IRR รวมตรงกับการ์ด IRR · สีตามเครื่องหมายของตัวเอง · กำไรบาท/TWR รายปี/Max DD ไม่เปลี่ยน'
+      ]},
+      {title:'★ Rebalance ROI เทียบกับการอยู่แผนเดิม', items:[
+        '<b>เดิม:</b> ป้าย ✓ ดี / ✗ พลาด ดูแค่ว่ากำไรเป็นบวก · % ระยะเป็นสูตรประมาณ (แถว 342 วันขึ้น +14.30% ทั้งที่แผนทำได้ +7.54%)',
+        '<b>ใหม่:</b> เพิ่มช่อง <b>ถ้าไม่ย้าย</b> และตัดสินจากส่วนต่าง · % ระยะเป็น TWR · การย้ายไปแผนเดิมไม่นับ'
+      ]},
+      {title:'🐞 P&L by Asset Month: % ผิดในเดือนที่ย้ายแผน', items:[
+        '<b>เดิม:</b> สมมติว่าเงินเข้ากลางเดือน เช่น ทอง ก.ย. 2026 ขึ้น −10.61% ทั้งที่จริง −5.44% → คิดเฉพาะวันที่ถือกองนั้นจริง · % รวมของเดือนตรงกับ Monthly Heatmap · เงินบาทไม่เปลี่ยน'
+      ]},
+      {title:'การ์ด TWR / Calmar / Sortino', items:[
+        '<b>CAGR (Simple) → TWR ต่อปี</b> · ของเดิมสมมติว่าใส่เงินทั้งหมดวันแรก จึงต่ำเกินจริงสำหรับพอร์ตที่ทยอยใส่เงิน · Calmar ใช้ TWR ต่อปีด้วย',
+        '<b>Sortino</b> หารด้วยทุกวันตามสูตรมาตรฐาน (เดิมหารเฉพาะวันที่ติดลบ)'
+      ]},
+      {title:'การแจ้งเตือน', items:[
+        'แถบ NAV เก่าไม่นับวันหยุดราชการ (วันพระใหญ่และวันหยุดพิเศษยังไม่รวม) · ตรวจเครื่องหมาย +/− ของ Unit และ Bath ในชีตเพิ่ม'
       ]}
     ]},
     {date:'2026-12-30 · v31', groups:[
@@ -8659,6 +8761,9 @@ const CHANGELOG_DATA = {
     ]}
   ],
   nav: [
+    {date:'2027-01-01 · v31', groups:[
+      {title:'แกนวันที่แสดงปี', items:['กราฟช่วงยาวกว่า 1 ปี (Performance, Drawdown, Rolling) แสดงเดือนกับปี เช่น ม.ค. 24 · ชี้ที่กราฟยังเห็นวันที่เต็ม']}
+    ]},
     {date:'2026-12-29 · v31', groups:[
       {title:'🐞 กราฟ Drawdown ตรงช่วงกับกราฟบนเมื่อกด All', items:[
         '<b>เดิม:</b> กราฟบนเริ่มวันที่ทุกกองมีข้อมูล แต่กราฟ Drawdown เริ่มปี 1997 → คนละช่วง และชี้แล้วได้ค่าของคนละวัน',
